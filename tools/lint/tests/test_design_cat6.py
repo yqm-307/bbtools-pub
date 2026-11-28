@@ -59,6 +59,34 @@ MISSING_63_DISPATCH = {'tmpl.cc': (
 BAD_64 = {'a.h': '/* 数量。 */\nint limit{0};\n'}          # 6.4：中文释义，非逐字重复
 VERBATIM_64 = {'v.h': '/* limit。 */\nint limit{0};\n'}  # 6.4：注释逐字重复标识符
 ENGLISH_64 = {'e.h': '/* the count. */\nint limit{0};\n'}  # 6.4：英文释义，非逐字重复
+COVERED_64 = {'covered.h': (
+    '/**\n'
+    ' * Owns the terminal state and closes it after all operations settle.\n'
+    ' */\n'
+    'class State {\n'
+    'public:\n'
+    '  void close() {\n'
+    '    /* terminal is fully stopped. */\n'
+    '    if (terminal) {}\n'
+    '  }\n'
+    'private:\n'
+    '  /* terminal state */\n'
+    '  bool terminal{false};\n'
+    '};')}
+FAR_64 = {'far.h': (   # 注释离使用点超过两行，类型也无接口注释 → 不产生覆盖证据
+    'class Queue {\n'
+    'public:\n'
+    '  void push(int v) {\n'
+    '    /* bookkeeping step */\n'
+    '    counter = v;\n'
+    '    counter += v;\n'
+    '    if (terminal) {}\n'
+    '  }\n'
+    'private:\n'
+    '  /* terminal state */\n'
+    '  bool terminal{false};\n'
+    '  int counter{0};\n'
+    '};')}
 LEGAL_64 = {
     'b.h': '/* 上限单位：秒；0 为哨兵值表示不启用。 */\nint limit2{0};\n',
     'a_bad.h': BAD_64['a.h']}
@@ -351,6 +379,140 @@ class CommentRestatesCode(DesignCase):
         offenders = sorted(f['file'] for f in rows if f['file'] in exempt)
         self.assertFalse(offenders,
                          f'语料误报形状不得归为复述候选（§6.4）: {offenders}')
+
+    def test_interface_and_use_site_comments_cover_member(self):
+        """接口和使用点已有说明时，报告覆盖证据并保持人工候选级别。"""
+        p, rep, _ = self.one('6.4', COVERED_64)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        row = self.one_finding(rep, '6.4', 'covered/6.4')
+        facts = self.expect_facts(row, '6.4', 'covered/6.4')
+        coverage = facts['documentation_coverage']
+        self.assertTrue(coverage, '应记录外围说明作为覆盖证据')
+        self.assertIn('interface', {item['kind'] for item in coverage})
+        self.assertIn('use-site', {item['kind'] for item in coverage})
+        lines = [item['line'] for item in coverage]
+        self.assertEqual(len(lines), len(set(lines)), f'同一注释不得重复出证: {coverage}')
+        use_sites = [item for item in coverage if item['kind'] == 'use-site']
+        self.assertTrue(all(item['use_lines'] for item in use_sites), '使用点须带使用行')
+        self.assertEqual(row['status'], 'candidate', '覆盖证据只提示人工复核')
+
+    def test_missing_ast_keeps_candidate_but_marks_incomplete(self):
+        p, rep, _ = self.one('6.4', VERBATIM_64, extra='cdb = "absent.json"')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.expect_status(rep, '6.4', 'candidate', 'no AST')
+        row = self.one_finding(rep, '6.4', 'no AST')
+        self.assertEqual(row['status'], 'candidate')
+        self.assertEqual(row['facts']['documentation_coverage'], [])
+        assert rep is not None
+        self.assertFalse(rep['coverage']['complete'])
+        self.expect_missing_code(rep, '6.4', 'NO_AST', 'no AST')
+
+    def test_same_line_shadow_does_not_replace_candidate_declaration(self):
+        p, rep, _ = self.one('6.4', {'shadow.cc': (
+            '/* value */\n'
+            'int value = [] { int value = 1; return value; }();\n'
+            'int read() {\n'
+            '  // Read the published value.\n'
+            '  return value;\n'
+            '}\n')})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        row = self.one_finding(rep, '6.4', 'shadow')
+        self.assertEqual(row['facts']['documentation_coverage'], [dict(
+            kind='use-site', owner='read', line=4, quote='// Read the published value.', use_lines=[5])])
+
+    def test_use_site_stays_in_innermost_callable(self):
+        p, rep, _ = self.one('6.4', {'lambda.cc': (
+            '/* terminal */\n'
+            'int terminal;\n'
+            'int read() {\n'
+            '  /* outer only */ auto f = [] { /* lambda only */\n'
+            '    return terminal; };\n'
+            '  return terminal;\n'
+            '}\n')})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        row = self.one_finding(rep, '6.4', 'lambda')
+        sites = row['facts']['documentation_coverage']
+        self.assertCountEqual([(s['quote'], s['owner'], s['use_lines']) for s in sites], [
+            ('/* lambda only */', '<lambda>', [5]), ('/* outer only */', 'read', [6])])
+
+    def test_trailing_comment_is_not_next_type_documentation(self):
+        p, rep, _ = self.one('6.4', {'trailing.cc': (
+            'int other; // units of other\n'
+            'struct State {\n'
+            '  /* terminal */\n'
+            '  int terminal;\n'
+            '};\n')})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        row = self.one_finding(rep, '6.4', 'trailing')
+        self.assertEqual(row['facts']['documentation_coverage'], [])
+
+    def test_type_sharing_line_with_earlier_declaration_does_not_inherit_comment(self):
+        """上一行注释只属于该行首个声明；同行后续类型不能借用。"""
+        p, rep, _ = self.one('6.4', {'shared.cc': (
+            '/** Documents First only. */\n'
+            'struct First {}; struct Second {\n'
+            '  /* terminal */\n'
+            '  int terminal;\n'
+            '};\n')})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        row = self.one_finding(rep, '6.4', 'shared')
+        self.assertEqual(row['facts']['documentation_coverage'], [],
+                         '同行前一类型之后的声明不能继承上一行注释')
+
+    def test_distant_comment_is_not_coverage(self):
+        """离使用点超过两行、且类型无接口注释时，不给覆盖证据，命中不变。"""
+        p, rep, _ = self.one('6.4', FAR_64)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        row = self.one_finding(rep, '6.4', 'far/6.4')
+        facts = self.expect_facts(row, '6.4', 'far/6.4')
+        self.assertEqual(facts['documentation_coverage'], [], '远距离注释不是覆盖证据')
+        self.assertEqual(row['status'], 'candidate', '无覆盖证据仍是候选')
+
+    def test_multiline_use_line_is_the_identifier_line(self):
+        """多行访问的注释距离按标识符所在行计：接收对象上方的远注释不是覆盖证据，
+        紧邻成员名一行的注释是（以成员名行为使用行）；限定名跨行同理。"""
+        p, rep, _ = self.one('6.4', {'both.cc': (
+            'struct Queue {\n'
+            '  /* terminal */\n'
+            '  bool terminal{false};\n'
+            '};\n'
+            'Queue get(int);\n'
+            'namespace ns {\n'
+            '/* terminal */\n'
+            'int terminal{0};\n'
+            '}\n'
+            'bool read() {\n'
+            '  // Select the queue 🍏.\n'
+            '  return get(\n'
+            '      1\n'
+            '      )\n'
+            '  // Apply the terminal.\n'
+            '      .terminal;\n'
+            '}\n'
+            'int read2() {\n'
+            '  int spare = 0;\n'
+            '  // Use the spare counter.\n'
+            '  return ns::\n'
+            '      terminal + spare;\n'
+            '}\n')})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        rows_list = self.findings_for(rep, '6.4')
+        self.assertEqual(len(rows_list), 2, '两个逐字注释各出一条 finding')
+        rows = {row['line']: row for row in rows_list}
+        self.assertEqual(sorted(rows), [2, 7], 'finding 行对应两条逐字注释')
+        member, declref = rows[2], rows[7]
+        self.assertEqual(member['severity'], 'warn', '首版只报告（§4.3）')
+        self.assertEqual(member['status'], 'candidate', '覆盖证据只提示人工复核')
+        self.assertEqual(member['facts']['documentation_coverage'], [dict(
+            kind='use-site', owner='read', line=15,
+            quote='// Apply the terminal.', use_lines=[16])],
+            '接收对象上方的注释距成员名超两行不得出证；成员名上一行的注释以成员名行为使用行')
+        self.assertEqual(declref['severity'], 'warn', '首版只报告（§4.3）')
+        self.assertEqual(declref['status'], 'candidate', '覆盖证据只提示人工复核')
+        self.assertEqual(declref['facts']['documentation_coverage'], [dict(
+            kind='use-site', owner='read2', line=20,
+            quote='// Use the spare counter.', use_lines=[22])],
+            '限定名跨行时使用行是标识符所在行，不是限定符所在行')
 
 
 class NameHidesSideEffect(DesignCase):

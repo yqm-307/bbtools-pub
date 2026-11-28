@@ -28,7 +28,7 @@ MESSAGES = {
     'identical-branch-tokens': '{symbol} 的两个分支包含相同的代码标记。核对条件本身是否有副作用，再判断能否合并。',
     'mixed-operation-body': '{symbol} 声明了局部变量，并调用了不同的函数。这本身不是缺陷；请判断这些操作是否服务于同一个目的。',
     'consecutive-forwarders': '从 {symbol} 开始，本编译单元内有连续几层函数各自只转调一次。核对每层是否有独立职责。',
-    'comment-restates-code': '核对 {symbol} 旁的短注释是否只重复了名字。若说明了特殊值、范围、顺序、所有权或寿命，应保留。',
+    'comment-restates-code': '核对 {symbol} 旁的短注释是否只重复了名字，或已被接口/使用点说明覆盖。若说明了特殊值、范围、顺序、所有权或寿命，应保留。',
     'query-shaped-consumption': '{symbol} 的名字像是只读查询，但函数体里有移除容器元素的操作。核对调用方是否预期数据会被消耗。',
 }
 

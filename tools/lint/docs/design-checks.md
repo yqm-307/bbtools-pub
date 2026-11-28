@@ -155,7 +155,7 @@ cdb = "build-vscode/compile_commands.json"
 | `design.identical-branch-tokens` | 6.1 | 两个分支内容相同 | clue | AST 归一化分支 |
 | `design.mixed-operation-body` | 6.2 | 长函数承担多种原因 | manual | 只为含局部声明且有两个不同的顶层 `void` 自由函数调用的函数整理线索。嵌套表达式、回调体、仅返回状态的调用不作独立职责证据；不据此要求拆分 |
 | `design.consecutive-forwarders` | 6.3 | 读取路径过度碎片化 | manual | 调用链和跳转事实 |
-| `design.comment-restates-code` | 6.4 | 注释复述代码 | clue | 注释正文只写变量名时才标记 `restates_name=true`。字段和非局部变量的简短中英文标签仍可作人工线索（`null`）；局部步骤说明和带数值、表达式或多分句的解释不按名称翻译上报。普通扫描的 T202 不变 |
+| `design.comment-restates-code` | 6.4 | 注释复述代码或已有外围说明 | clue | 复用 T202 的短变量注释候选。除 `restates_name` 外，只有按源码位置唯一定位到声明时才记录 `documentation_coverage`：接口说明须独占行、紧贴所属类型或函数，且该类型或函数必须是所在行的首个代码声明，不能借用上一行注释或同行更早声明的注释；使用点须引用同一声明，注释须在变量名所在行之前的两行内，且同属最内层函数体或 lambda 体。多行表达式不从接收者或限定名的起始行计距，无法定位变量名时不记录该使用点。同一注释只出证一次，使用行号去重。证据只提示人工复核；特殊值、范围、顺序、所有权和寿命约束仍应保留。候选文件缺 AST 时保留 `candidate/warn`，记录 `NO_AST` 和 `coverage.complete=false`，这个缺口不改变退出码。普通扫描的 T202 不变 |
 | `design.query-shaped-consumption` | 6.5 | 名称隐藏副作用 | behavior | 函数体、调用关系和行为证据 |
 | `design.similar-functions` | R1 | 跨文件相似函数体 | clue | lizard 原始记号、函数边界；预选后以原始记号验证 |
 | `design.complexity-delta` | R2 | 复杂度增量与存量 | clue | tools/complexity 的测量与基线差量；Git 基准（可选） |

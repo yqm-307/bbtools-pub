@@ -104,7 +104,7 @@ FIELDS = {
     '6.3': ('chain', 'forward_only', 'contract_per_layer', 'entry', 'effect',
             'hop_count', 'real_call_example'),
     '6.4': ('comment', 'target_symbol', 'restates_name', 'extra_info',
-            't202_candidate'),
+            't202_candidate', 'documentation_coverage'),
     '6.5': ('operation', 'side_effects', 'contract_ref', 'before_after_assertions',
             'call_sites'),
 }

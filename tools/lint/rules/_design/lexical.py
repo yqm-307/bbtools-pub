@@ -1,4 +1,5 @@
 """Adapt existing lexical candidates without promoting their heuristics to violations."""
+from bisect import bisect_left
 import re
 
 from cpp import Source
@@ -465,17 +466,147 @@ def comment_label(text):
     return re.sub(r'^(?:@brief|\\brief)\s+', '', text.strip()).rstrip('.。').strip()
 
 
+FUNCTION_KINDS = frozenset({'Function', 'CXXMethod', 'CXXConstructor', 'CXXDestructor', 'CXXConversion'})
+CALLABLE_KINDS = FUNCTION_KINDS | {'Lambda'}
+RECORD_KINDS = frozenset({'CXXRecord', 'ClassTemplate'})
+
+
+def enclosing(node_parents, kinds):
+    return next((node for node in reversed(node_parents) if node.get('kind') in kinds), None)
+
+
+def source_position(lines, number, column):
+    # Clangd's LSP positions count UTF-16 code units, not Python characters.
+    return number - 1, len(lines[number - 1][:column].encode('utf-16-le')) // 2
+
+
+def ast_position(pos):
+    return pos['line'], pos['character']
+
+
+def char_column(line, units):
+    """Map a UTF-16 column from clangd back to a Python character index."""
+    count = 0
+    for index, char in enumerate(line):
+        if count >= units:
+            return index
+        count += 2 if ord(char) > 0xFFFF else 1
+    return len(line)
+
+
+def starts_line(node, lines, first_code):
+    """Whether a declaration is the first code token on its own line.
+
+    A comment on the line above documents the declaration that opens the next
+    line, not a type sharing that line after an earlier declaration.
+    """
+    start = node['range']['start']
+    number = start['line'] + 1
+    first = first_code.get(number)
+    return first is not None and char_column(lines[number - 1], start['character']) <= first
+
+
+def reference_line(node, lines):
+    # A receiver or qualifier can start earlier than the referenced identifier.
+    end = node['range']['end']
+    number, name = end['line'], node.get('detail')
+    if name and number < len(lines):
+        text = lines[number]
+        column = char_column(text, end['character'])
+        if re.search(r'\b' + re.escape(name) + r'\Z', text[:column]):
+            return number + 1
+    return None
+
+
+def semantic_index(tree, lines, comment_list):
+    """Index declarations by location, references by identity and comments by callable body."""
+    declarations, uses, owners = {}, {}, {}
+    starts = [source_position(lines, cm.start, cm.start_col) for cm in comment_list]
+    for node, parents in walk_with_parents(tree):
+        kind = node.get('kind')
+        if kind in ('Field', 'Var') and 'range' in node:
+            key = ast_position(node['range']['start']), node.get('detail')
+            declarations.setdefault(key, []).append((node, parents))
+        elif kind in ('Member', 'DeclRef') and 'range' in node and (ref := reference(node)):
+            owner = enclosing(parents, CALLABLE_KINDS)
+            if owner is not None and (use_line := reference_line(node, lines)) is not None:
+                uses.setdefault(ref, []).append((use_line, owner))
+        elif kind in CALLABLE_KINDS and (block := body(node)) and 'range' in block:
+            span = block['range']
+            first = bisect_left(starts, ast_position(span['start']))
+            last = bisect_left(starts, ast_position(span['end']))
+            # Preorder visits nested bodies last, so they claim their own comments.
+            for i in range(first, last):
+                owners[i] = node
+    sites = {}
+    for i, owner in owners.items():
+        cm = comment_list[i]
+        sites.setdefault((id(owner), cm.end), []).append(cm)
+    return declarations, uses, sites
+
+
+def documentation_coverage(target_parents, uses, interfaces, sites, target_comment, lines, first_code):
+    """Find nearby interface and use-site comments for one resolved declaration.
+
+    This is evidence for human review. A comment attached to a type or function is
+    intentionally treated as broad coverage, because the tool cannot determine the
+    author's intended scope from comment text alone. It still only counts when that
+    type or function is what the comment is above.
+    """
+    found = {}
+
+    def add(kind, cm, *, owner='', use_line=None):
+        # One comment is one evidence entry: a second kind does not restate it.
+        key = cm.start, cm.start_col
+        if key == (target_comment.start, target_comment.start_col):
+            return
+        item = found.get(key)
+        if item is None:
+            item = found[key] = dict(kind=kind, line=cm.start, quote=cm.text)
+            if owner:
+                item['owner'] = owner
+            if use_line is not None:
+                item['use_lines'] = []
+        if use_line is not None and 'use_lines' in item and use_line not in item['use_lines']:
+            item['use_lines'].append(use_line)
+
+    for kinds in (RECORD_KINDS, FUNCTION_KINDS):
+        owner = enclosing(target_parents, kinds)
+        if (owner and starts_line(owner, lines, first_code)
+                and (cm := interfaces.get(line(owner) - 1))):
+            add('interface', cm, owner=owner.get('detail', ''))
+
+    for use_line, owner in uses:
+        for n in (use_line - 2, use_line - 1):
+            for cm in sites.get((id(owner), n), ()):
+                add('use-site', cm, owner=owner.get('detail', '<lambda>'), use_line=use_line)
+
+    for item in found.values():
+        if 'use_lines' in item:
+            item['use_lines'].sort()
+    return list(found.values())
+
+
 def comment_candidates(ctx, result):
+    # Semantic evidence needs the AST, so read the cached trees only when a T202
+    # candidate exists; a repository without one keeps the lexical-only cost.
+    trees, errors = ctx.asts if any(rows(ctx, 'T202')) else ([], {})
+    trees = dict(trees)
     for path, text in ctx.sources.items():
         if path in ctx.scan.partial:
             result.gap('COMMENT_UNRESOLVED', f'{path}: lexical comment attachment not fully resolved')
             continue
         source = Source(path, text, lambda _: False)
         attached = {c.start: (c, before or after) for c, before, after in source.variable_comments()}
-        for cm in comments(text)[0]:
+        comment_list, code_cols = comments(text)
+        lines = text.splitlines()
+        first_code = {number: min(columns) for number, columns in code_cols.items()}
+        interfaces = {cm.end: cm for cm in comment_list if cm.start not in code_cols and cm.end not in code_cols}
+        index = None
+        for cm in comment_list:
             if cm.start in attached or cm.start == 1 and cm.text.startswith(('/* Copyright', '// SPDX')):
                 continue
-            if cm.end < len(text.splitlines()) and not text.splitlines()[cm.end].strip() and cm.kind == 'block':
+            if cm.end < len(lines) and not lines[cm.end].strip() and cm.kind == 'block':
                 result.gap('COMMENT_UNRESOLVED', f'{path}:{cm.start}: detached block has no adjacent declaration')
         for row in rows(ctx, 'T202'):
             if row['file'] != path or row['line'] not in attached:
@@ -496,9 +627,31 @@ def comment_candidates(ctx, result):
                     continue
                 if re.search(r'单位|生命周期|哨兵|顺序|锁内|锁外|析构|不得|必须|仅在|\b(?:lifetime|sentinel|units?|only|before|after)\b', label, re.I):
                     continue
-            result.add(path, row['line'], symbol, row['message'],
+            coverage = []
+            missing = []
+            if path not in trees:
+                detail = errors.get(path) or errors.get('.') or 'no AST for candidate file'
+                result.gap('NO_AST', f'{path}: {detail}', uncovered=False)
+                missing.append('NO_AST')
+            elif not inline:
+                if index is None:
+                    index = semantic_index(trees[path], lines, comment_list)
+                declarations, uses, sites = index
+                start = source_position(lines, cm.end + 1, len(head) - len(head.lstrip()))
+                matches = declarations.get((start, symbol), ())
+                if len(matches) == 1:
+                    target, parents = matches[0]
+                    coverage = documentation_coverage(
+                        parents, uses.get(address(target), ()), interfaces, sites, cm, lines, first_code)
+
+            message = row['message']
+            if coverage:
+                message = ('candidate only: interface or use-site documentation may already '
+                           'cover this variable; retain distinct value/range/order/ownership/lifetime constraints')
+            result.add(path, row['line'], symbol, message,
                        dict(comment=dict(path=path, line=cm.start, text=cm.text), target_symbol=symbol,
-                            restates_name=True if repeated else None, extra_info=[], t202_candidate=True))
+                            restates_name=True if repeated else None, extra_info=[],
+                            documentation_coverage=coverage, t202_candidate=True), missing=missing)
 
 
 CHECKS = [Check('1.5', 'cross-object-lock', 'clue', locks, lexical='T102', missing_codes=('LOCK_UNRESOLVED',)),
