@@ -140,7 +140,8 @@ class HooksTest(unittest.TestCase):
         self.assertNotEqual(self.commit(ok=False).returncode, 0)
 
     def probe_meta(self, **override):
-        meta = dict(id='probe', interface='git-change', kind='auto', title='probe title', fix='probe fix', docs='docs/x.md')
+        meta = dict(id='probe', name='probe name', description='probe description',
+                    interface='git-change', kind='auto', fix='probe fix', docs='docs/x.md')
         meta.update(override)
         (self.tools.parent / 'lint/rules/probe/meta.toml').write_text(
             ''.join(f'{k} = "{v}"\n' for k, v in meta.items()))
@@ -176,7 +177,7 @@ class HooksTest(unittest.TestCase):
         rule.write_text('import json,sys\nprint(json.dumps({"code":"E-PROBE","problems":["a.cc:3: bad"]}))\nsys.exit(1)\n')
         self.probe_meta()
         p = self.commit(ok=False)
-        for text in ('FAIL probe  [E-PROBE]', 'probe title (auto)', '问题：a.cc:3: bad', '怎么办：probe fix',
+        for text in ('FAIL probe  [E-PROBE]', 'probe name (auto)', '问题：a.cc:3: bad', '怎么办：probe fix',
                      '规范（pub 仓库）：docs/x.md', '已通过：whitespace', '未运行：format'):
             self.assertIn(text, p.stderr)
         rule.write_text('import json,sys\nprint(json.dumps({"code":"bad","problems":[]}))\nsys.exit(1)\n')
@@ -192,7 +193,8 @@ class HooksTest(unittest.TestCase):
         rule = self.tools.parent / f'lint/rules/{name}/main.py'
         rule.parent.mkdir(parents=True, exist_ok=True)
         rule.write_text('import json,sys\nprint(json.dumps({"code":"E-PROBE","problems":["a.cc:3: bad"]}))\nsys.exit(1)\n')
-        meta = dict(id=name, interface='git-change', kind='auto', title='probe title', fix='probe fix', docs='docs/x.md')
+        meta = dict(id=name, name='probe name', description='probe description',
+                    interface='git-change', kind='auto', fix='probe fix', docs='docs/x.md')
         (self.tools.parent / f'lint/rules/{name}/meta.toml').write_text(
             ''.join(f'{k} = "{v}"\n' for k, v in meta.items()))
 

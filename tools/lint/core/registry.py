@@ -6,7 +6,7 @@ import sys
 import tomllib
 
 RULES = Path(__file__).resolve().parents[1] / 'rules'
-META_KEYS = {'id', 'interface', 'kind', 'title', 'fix', 'docs'}
+META_KEYS = {'id', 'name', 'description', 'interface', 'kind', 'fix', 'docs'}
 OPTIONAL_KEYS = {'default_enabled', 'options'}
 ID = re.compile(r'[A-Za-z][A-Za-z0-9-]*')
 

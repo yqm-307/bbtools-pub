@@ -1,7 +1,8 @@
 id = "T301"
+name = "超大文件"
+description = "单个文件总行数超过阈值，是职责分散的候选"
 interface = "cpp"
 kind = "auto"
-title = "超大文件职责候选"
 fix = "人工核对候选，不自动删除或改名"
 docs = "tools/lint/README.md"
 default_enabled = true

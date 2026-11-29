@@ -2,7 +2,7 @@
 import json
 import unittest
 
-from _support import LintCase, config_text
+from _support import LintCase, SOURCE, config_text
 
 
 class ConfigRejectTest(LintCase):
@@ -131,6 +131,26 @@ class ScanEntryTest(LintCase):
                          '--root', str(self.root), '--format', 'json')
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn('kRpcV2A', p.stdout)
+
+
+class MetaIdentityTest(unittest.TestCase):
+    """meta.toml: id 是机器标识，name/description 是给人看的字段（README §规则协议与扩展）。"""
+
+    def test_identity_fields_are_distinct_and_unique(self):
+        import tomllib
+        metas = []
+        for path in sorted((SOURCE / 'rules').glob('*/meta.toml')):
+            if path.parent.name.startswith(('_', '.')):
+                continue
+            meta = tomllib.loads(path.read_text(encoding='utf-8'))
+            self.assertEqual(meta['id'], path.parent.name)
+            metas.append(meta)
+        names = [meta['name'] for meta in metas]
+        self.assertEqual(len(names), len(set(names)), 'name must be unique')
+        for meta in metas:
+            self.assertTrue(meta['name'].strip())
+            self.assertTrue(meta['description'].strip())
+            self.assertNotEqual(meta['name'], meta['id'], 'name is human-facing, id is machine-facing')
 
 
 if __name__ == '__main__':

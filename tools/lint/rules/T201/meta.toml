@@ -1,7 +1,8 @@
 id = "T201"
+name = "变量注释形态"
+description = "简单变量声明上方的注释不是规范的单行块注释"
 interface = "cpp"
 kind = "auto"
-title = "声明上方变量注释形态"
 fix = "人工核对候选，不自动删除或改名"
 docs = "tools/lint/README.md"
 default_enabled = true

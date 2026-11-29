@@ -155,7 +155,7 @@ allowed_gitlinks = ["third-party/example-dep"]
 
 不启用时无需写 `[layout]`：schema 1 的旧配置和没列这两个 ID 的 schema 2 配置行为不变，默认 `allowed_roots`、`allowed_gitlinks` 都是空数组，只有启用对应规则才要求非空。
 
-每个目录的 `meta.toml` 必填字符串：`id`（等于目录名）、`interface`、`kind`、`title`、`fix`、`docs`（仓库内规范路径）。ID 匹配 `[A-Za-z][A-Za-z0-9-]*`。可选：布尔 `default_enabled`（默认 false）、`[options]` 正整数默认阈值。缺项、多余键、非法值均拒绝。
+每个目录的 `meta.toml` 必填字符串：`id`（等于目录名，配置和机器输出用）、`name`（报告里给人看的短名，全局唯一）、`description`（一句说明，写清命中条件）、`interface`、`kind`、`fix`、`docs`（仓库内规范路径）。三者职责不重叠：`id` 不改名、不翻译，`name` 不重复、不带判断词，`description` 不复述 `name`。ID 匹配 `[A-Za-z][A-Za-z0-9-]*`。可选：布尔 `default_enabled`（默认 false）、`[options]` 正整数默认阈值。缺项、多余键、非法值均拒绝。
 
 - `interface = "cpp"`：`main.py` 导出 `check(source, options)`，返回或 yield `(行号, 消息, 符号)`；行号从 1 开始，无符号用空字符串。两种入口调用同一函数。`source` 提供 `path/text/code/pairs/classes/line(offset)/top_classes()/variable_comments()/in_body(offset)/exists(path)`；`code` 已屏蔽字符串、注释和预处理行。不可变源码、词法信息与目录存在性由 core 提供，不要自行重读工作区文件。
 - `interface = "git-change"`：兼容既有空白、格式、注释形态、模板路径和目录布局检查，stdin JSON 提供 `config/base/tree` 或 push `updates`；通过 `staged.contexts()` 取得改动范围。
@@ -166,7 +166,7 @@ Git 专用脚本通过返回 0；违规退出 1，并在 stdout 输出一个 JSO
 
 新增一条规则不改 runner：
 
-1. 复制 `rules/_template/` 到 `rules/my-rule/`，把 meta 的 id 改为 `my-rule`，填写标题、修法和文档路径。
+1. 复制 `rules/_template/` 到 `rules/my-rule/`，把 meta 的 id 改为 `my-rule`，填写 name、description、修法和文档路径。
 2. 在 `main.py` 填写 `check(source, options)`；需要阈值时只在同目录 meta 的 `[options]` 定义默认值。
 3. 配置数组加一行/一个 ID：全量加到 `scan.rules`，hook 加到 `commit.rules` 或 `push.rules`；用 `[rules.my-rule] level = "error"` 选择阻断但继续执行其余规则，`"warn"`/`"notice"` 选择放行。新增目录不会自动开启 hook。C++ 规则放进 hook 前先确认改动文件不含条件编译或复杂宏：解析不完整时 hook 返回 2，`warn` 不能降级。
 
@@ -174,23 +174,23 @@ Git 专用脚本通过返回 0；违规退出 1，并在 stdout 输出一个 JSO
 
 阈值筛选候选，不定义新的强制代码规范。T201/T202 属于家族审美，其余 T1xx/T3xx/T4xx/T5xx/T6xx 是 C++ 通用结构线索，T000 是覆盖诊断。
 
-| ID | 线索与默认阈值 |
-|---|---|
-| T000 | 不可读、预处理宏/分支、未分类成员、未闭合词法或括号等；始终保留，不可禁用/抑制 |
-| T101 | 直接非静态字段数 `> fields = 10` **且存在公开可变字段**；struct 默认 public、class 默认 private；公开操作多但字段全私有不报；const/constexpr 字段不作为公开可变字段 |
-| T102 | 同一行的 lock_guard/unique_lock/scoped_lock 使用 `.mu`/`->mutex` 等成员；无法证明是外部所有者 |
-| T201 | 只看函数体外、紧贴简单变量声明上方的注释；普通 `/* */`，`short_comment_chars = 48` 以内单行；跳过函数体、行内和行尾注释 |
-| T202 | 短变量注释内容人工复核，`short_comment_chars = 48`；**默认关闭，不建议自动删除**，特殊值/范围/顺序/所有权/寿命约束必须保留。设计检查 `design.comment-restates-code` 还会在 AST 可用时记录所属类型/函数的接口注释和变量使用点附近注释，作为“外围说明已覆盖”的候选证据 |
-| T301 | 文件总行数 `> file_lines = 1000`，包括空行和注释，不证明多职责 |
-| T302 | 头文件 stem 不匹配任何顶层 class/struct；职责命名也可能合理 |
-| T303 | 实现无同目录同 stem 头文件；不做跨 TU 符号配对 |
-| T304 | 头文件有多个类型、数据成员、类外 constexpr 与自由接口；不理解职责 |
-| T401 | 无字段类的全部操作都是 static 单调用内联定义，至少 `forwarders = 2`；不判断 ABI 或适配价值 |
-| T501 | 标识符含大写 V 加数字；不查字符串、注释、数字值，不自动改名 |
-| T601 | 生产范围标识符含 ForTest/TestAccess/for_test/test_inject；不追踪匿名测试全局状态 |
-| `nested-type-alias` | 普通扫描默认启用；显式配置 `[scan].rules` 时仅运行列出的规则。筛查普通声明里显式写出的深层模板类型，不展开别名，不检查 `using`/`typedef` 的定义。见[类型别名：命名与评审](../../docs/cpp/naming-and-types.md#类型别名命名与评审)。这是词法候选，不解析复杂声明、模板表达式或宏，也不代替人判断名字。 |
-| `coroutine-sugar` | 按标识符筛查协程低层调用（Scheduler、Coroutine、同步原语、async 内部接口）候选；默认关闭，严格仓库显式启用；例外写法见 [协程语法糖](../../docs/cpp/coroutine.md#3-用-lint-固化语法糖边界) |
-|| `func-naming` | 函数命名人工复核候选：首词不在允许动词表、复杂词可换简单词、口语/占位词、词数超过 `max_words = 6` 四类；豁免构造/析构、运算符、main、全大写宏调用、override/final 与标准库兼容接口名（比较不分大小写，`Size`/`PushBack`/`owns_lock` 同款放行）；单词惯用名（`size`、`count`、`close`、`ready` 等只有一个词就能达意的访问器/状态词）与 `As`/`From`/`To` 开头的转换函数不报首词；默认关闭，加入 `[scan].rules` 或 hook 阶段 rules 启用；词表在 `rules/func-naming/main.py` 维护，语义正文见 `third-party/bbt-agent-toolkit/standards/general/naming.md`「函数命名」一节 |
+| ID | 名字 | 线索与默认阈值 |
+|---|---|---|
+| T000 | 解析覆盖 | 不可读、预处理宏/分支、未分类成员、未闭合词法或括号等；始终保留，不可禁用/抑制 |
+| T101 | 公开可变状态 | 直接非静态字段数 `> fields = 10` **且存在公开可变字段**；struct 默认 public、class 默认 private；公开操作多但字段全私有不报；const/constexpr 字段不作为公开可变字段 |
+| T102 | 外部状态锁 | 同一行的 lock_guard/unique_lock/scoped_lock 使用 `.mu`/`->mutex` 等成员；无法证明是外部所有者 |
+| T201 | 变量注释形态 | 只看函数体外、紧贴简单变量声明上方的注释；普通 `/* */`，`short_comment_chars = 48` 以内单行；跳过函数体、行内和行尾注释 |
+| T202 | 简短注释内容 | 短变量注释内容人工复核，`short_comment_chars = 48`；**默认关闭，不建议自动删除**，特殊值/范围/顺序/所有权/寿命约束必须保留。设计检查 `design.comment-restates-code` 还会在 AST 可用时记录所属类型/函数的接口注释和变量使用点附近注释，作为“外围说明已覆盖”的候选证据 |
+| T301 | 超大文件 | 文件总行数 `> file_lines = 1000`，包括空行和注释，不证明多职责 |
+| T302 | 文件类型命名 | 头文件 stem 不匹配任何顶层 class/struct；职责命名也可能合理 |
+| T303 | 实现配对头 | 实现无同目录同 stem 头文件；不做跨 TU 符号配对 |
+| T304 | 头文件职责 | 头文件有多个类型、数据成员、类外 constexpr 与自由接口；不理解职责 |
+| T401 | 静态转发壳 | 无字段类的全部操作都是 static 单调用内联定义，至少 `forwarders = 2`；不判断 ABI 或适配价值 |
+| T501 | 历史版本命名 | 标识符含大写 V 加数字；不查字符串、注释、数字值，不自动改名 |
+| T601 | 测试接缝 | 生产范围标识符含 ForTest/TestAccess/for_test/test_inject；不追踪匿名测试全局状态 |
+| `nested-type-alias` | 深层模板类型 | 普通扫描默认启用；显式配置 `[scan].rules` 时仅运行列出的规则。筛查普通声明里显式写出的深层模板类型，不展开别名，不检查 `using`/`typedef` 的定义。见[类型别名：命名与评审](../../docs/cpp/naming-and-types.md#类型别名命名与评审)。这是词法候选，不解析复杂声明、模板表达式或宏，也不代替人判断名字。 |
+| `coroutine-sugar` | 协程语法糖 | 按标识符筛查协程低层调用（Scheduler、Coroutine、同步原语、async 内部接口）候选；默认关闭，严格仓库显式启用；例外写法见 [协程语法糖](../../docs/cpp/coroutine.md#3-用-lint-固化语法糖边界) |
+| `func-naming` | 函数命名 | 人工复核候选：首词不在允许动词表、复杂词可换简单词、口语/占位词、词数超过 `max_words = 6` 四类；豁免构造/析构、运算符、main、全大写宏调用、override/final 与标准库兼容接口名（比较不分大小写，`Size`/`PushBack`/`owns_lock` 同款放行）；单词惯用名（`size`、`count`、`close`、`ready` 等只有一个词就能达意的访问器/状态词）与 `As`/`From`/`To` 开头的转换函数不报首词；默认关闭，加入 `[scan].rules` 或 hook 阶段 rules 启用；词表在 `rules/func-naming/main.py` 维护，语义正文见 `third-party/bbt-agent-toolkit/standards/general/naming.md`「函数命名」一节 |
 
 `func-naming` 的覆盖上限：词法提取不展开宏，含续行 `#define` 的文件跳过自由函数提取（漏报不报假），单行宏调用、复杂声明符与已发布公开 API 按人工复核处理；实参被完全屏蔽的对象初始化（如 `static Metrics g_metrics("name")`）与函数声明词法上不可区分，可能误报。误报用 `[[exclude]]` 按符号抑制；path/symbol 都是 fnmatch glob 且 `*` 可跨 `/`，三个常用写法：
 

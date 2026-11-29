@@ -1,7 +1,8 @@
 id = "T202"
+name = "简短注释内容"
+description = "变量注释过短，可能缺少取值、范围或所有权约束（默认关闭）"
 interface = "cpp"
 kind = "auto"
-title = "简短变量注释内容复核候选"
 fix = "人工核对候选，不自动删除或改名"
 docs = "tools/lint/README.md"
 default_enabled = false
