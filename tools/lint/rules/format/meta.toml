@@ -1,6 +1,7 @@
 id = "format"
+name = "代码格式"
+description = "变更的 C/C++ 文件不符合项目 clang-format 配置"
 interface = "git-change"
 kind = "auto"
-title = "变更的 C/C++ 文件不符合项目格式"
 fix = "用 pub 的 tools/format/format-cpp.py 格式化并核对 diff；默认处理未提交改动，若推送检查报的是已提交文件可用 --all"
 docs = "tools/format/README.md"

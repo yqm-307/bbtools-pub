@@ -1,7 +1,8 @@
 id = "func-naming"
+name = "函数命名"
+description = "函数名的首词、用词、长度或口语化程度需要人工复核（默认关闭）"
 interface = "cpp"
 kind = "auto"
-title = "函数命名人工复核候选"
 fix = "人工核对候选：首词用简单行为动词、复杂词换简单词、去掉口语词、过长的名字拆职责或收进参数；语义约定见 third-party/bbt-agent-toolkit/standards/general/naming.md"
 docs = "tools/lint/README.md"
 default_enabled = false

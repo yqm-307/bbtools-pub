@@ -1,6 +1,7 @@
 id = "example"
+name = "示例规则"
+description = "复制本目录新建规则时替换的示例元数据"
 interface = "cpp"
 kind = "auto"
-title = "示例 C++ 规则"
 fix = "人工核对报告中的候选"
 docs = "tools/lint/README.md"

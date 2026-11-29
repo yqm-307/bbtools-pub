@@ -1,8 +1,8 @@
 id = "T601"
+name = "测试接缝"
+description = "生产范围标识符含 ForTest、TestAccess 等测试接缝名"
 interface = "cpp"
 kind = "auto"
-title = "生产范围测试接缝候选"
 fix = "人工核对候选，不自动删除或改名"
 docs = "tools/lint/README.md"
 default_enabled = true
-[options]

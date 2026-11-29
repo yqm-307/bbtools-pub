@@ -114,7 +114,7 @@ def parse_report(rule, text):
 
 
 def render(rule, meta, rep, passed, skipped, pending):
-    lines = [f'FAIL {rule}  [{rep["code"]}]  {meta["title"]} ({meta["kind"]})']
+    lines = [f'FAIL {rule}  [{rep["code"]}]  {meta["name"]} ({meta["kind"]})']
     lines += [f'  问题：{x}' for x in rep['problems']]
     lines.append(f'  怎么办：{rep.get("fix") or meta["fix"]}')
     lines.append(f'  规范（pub 仓库）：{meta["docs"]}')
@@ -185,15 +185,15 @@ def execute(stage, cfg, skipped, context):
                         pending = [r for r in rules[i + 1:] if r not in skipped]
                         print(render(rule, meta, rep, passed, skip_list, pending), file=sys.stderr)
                         return 1
-                    print(f'FAIL {rule}  [{rep["code"]}]  {meta["title"]} (error, 继续执行其余规则)', file=sys.stderr)
+                    print(f'FAIL {rule}  [{rep["code"]}]  {meta["name"]} (error, 继续执行其余规则)', file=sys.stderr)
                 elif level == 'warn':
                     advisory = True
-                    print(f'WARN {rule}  [{rep["code"]}]  {meta["title"]}', file=sys.stderr)
+                    print(f'WARN {rule}  [{rep["code"]}]  {meta["name"]}', file=sys.stderr)
                     for problem in rep['problems']:
                         print(f'  问题：{problem}', file=sys.stderr)
                 else:  # notice: 一行简注，不逐条展开
                     advisory = True
-                    print(f'NOTE {rule}  [{rep["code"]}]  {meta["title"]}: {len(rep["problems"])} 条候选', file=sys.stderr)
+                    print(f'NOTE {rule}  [{rep["code"]}]  {meta["name"]}: {len(rep["problems"])} 条候选', file=sys.stderr)
             if p.returncode not in (0, 1):
                 print(f'ERROR {rule}: remaining rules not run', file=sys.stderr)
                 return 2
@@ -204,7 +204,7 @@ def execute(stage, cfg, skipped, context):
     if failures:
         print('未通过的阻断规则：' + ', '.join(rule for rule, _, _ in failures), file=sys.stderr)
         for rule, meta, rep in failures:
-            print(f'FAIL {rule}  [{rep["code"]}]  {meta["title"]} ({meta["kind"]})', file=sys.stderr)
+            print(f'FAIL {rule}  [{rep["code"]}]  {meta["name"]} ({meta["kind"]})', file=sys.stderr)
             for problem in rep['problems']:
                 print(f'  问题：{problem}', file=sys.stderr)
             print(f'  怎么办：{rep.get("fix") or meta["fix"]}', file=sys.stderr)
