@@ -180,7 +180,7 @@ Git 专用脚本通过返回 0；违规退出 1，并在 stdout 输出一个 JSO
 | T101 | 直接非静态字段数 `> fields = 10` **且存在公开可变字段**；struct 默认 public、class 默认 private；公开操作多但字段全私有不报；const/constexpr 字段不作为公开可变字段 |
 | T102 | 同一行的 lock_guard/unique_lock/scoped_lock 使用 `.mu`/`->mutex` 等成员；无法证明是外部所有者 |
 | T201 | 只看函数体外、紧贴简单变量声明上方的注释；普通 `/* */`，`short_comment_chars = 48` 以内单行；跳过函数体、行内和行尾注释 |
-| T202 | 短变量注释内容人工复核，`short_comment_chars = 48`；**默认关闭，不建议自动删除**，特殊值/范围/顺序/所有权/寿命约束必须保留 |
+| T202 | 短变量注释内容人工复核，`short_comment_chars = 48`；**默认关闭，不建议自动删除**，特殊值/范围/顺序/所有权/寿命约束必须保留。设计检查 `design.comment-restates-code` 还会在 AST 可用时记录所属类型/函数的接口注释和变量使用点附近注释，作为“外围说明已覆盖”的候选证据 |
 | T301 | 文件总行数 `> file_lines = 1000`，包括空行和注释，不证明多职责 |
 | T302 | 头文件 stem 不匹配任何顶层 class/struct；职责命名也可能合理 |
 | T303 | 实现无同目录同 stem 头文件；不做跨 TU 符号配对 |

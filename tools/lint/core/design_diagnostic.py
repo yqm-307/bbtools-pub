@@ -21,6 +21,12 @@ def explain(row):
                  for a, b in facts['same_type_adjacent_pairs']]
         return '相邻参数类型相同：' + '；'.join(pairs) + '。核对调用处能否传反；不表示已经传错。', []
     if ref == '6.4':
+        coverage = facts.get('documentation_coverage', [])
+        if coverage:
+            related = dict.fromkeys(n for item in coverage
+                                    for n in [item['line'], *item.get('use_lines', [])])
+            return ('接口或使用点已有注释，成员注释可能重复。若成员还有特殊值、范围、顺序、所有权或寿命约束，应保留。',
+                    list(related))
         reason = ('注释正文只重复符号名。' if facts['restates_name'] else
                   '注释是简短标签。工具不能判断它是否只是名称的翻译；请对照声明。')
         return reason, []
