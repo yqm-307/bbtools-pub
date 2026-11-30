@@ -30,8 +30,6 @@ DEFAULTS = {
 
 
 RULES = HOME.parent / 'lint/rules'
-# auto: the hook runs the check itself at this stage; attested: the hook only verifies submitted evidence.
-KINDS = ('auto', 'attested')
 REPORT_CODE = re.compile(r'E-[A-Z0-9]+(-[A-Z0-9]+)*')
 
 
@@ -97,20 +95,51 @@ def load_meta(stage, rule):
     return meta
 
 
-def parse_report(rule, text):
+def parse_report(rule, text, jev=False):
+    """jev 规则的报告可多带 errors[]（未判定的条目）；problems 与 errors 至少一个非空。"""
     try:
         rep = json.loads(text)
     except ValueError:
         rep = None
-    ok = (isinstance(rep, dict) and {'code', 'problems'} <= set(rep) <= {'code', 'problems', 'fix'}
+    keys = {'code', 'problems', 'fix', 'errors'} if jev else {'code', 'problems', 'fix'}
+    errors = rep.get('errors', []) if isinstance(rep, dict) else None
+    ok = (isinstance(rep, dict) and {'code', 'problems'} <= set(rep) <= keys
           and isinstance(rep['code'], str) and REPORT_CODE.fullmatch(rep['code'])
-          and isinstance(rep['problems'], list) and rep['problems']
-          and all(isinstance(x, str) and x for x in rep['problems'])
+          and isinstance(rep['problems'], list) and isinstance(errors, list)
+          and (rep['problems'] or errors)
+          and all(isinstance(x, str) and x for x in rep['problems'] + errors)
           and isinstance(rep.get('fix', ''), str))
     if not ok:
         raise HookError(f'{rule}: exited 1 without a valid report on stdout '
                         '(one JSON object: code "E-...", problems[], optional fix)')
     return rep
+
+
+def jev_outcome(rule, name, level, code, out, err):
+    """jev 规则只告警：发现按 level 打印；超时、崩溃、坏报告和未判定条目都记成 error，不阻塞。"""
+    if err:
+        sys.stderr.write(err)
+    if code == 0:
+        return []
+    if code != 1:
+        detail = (err or '').strip().splitlines()
+        reason = 'timeout' if code is None else f'exit {code}'
+        errors = [f'{reason}: {detail[-1]}' if detail else reason]
+    else:
+        try:
+            rep = parse_report(rule, out, jev=True)
+        except HookError as exc:
+            rep = {'problems': [], 'errors': [str(exc)]}
+        errors = rep.get('errors', [])
+        if rep['problems'] and level == 'warn':
+            print(f'WARN {rule}  [{rep["code"]}]  {name}', file=sys.stderr)
+            for problem in rep['problems']:
+                print(f'  问题：{problem}', file=sys.stderr)
+        elif rep['problems']:
+            print(f'NOTE {rule}  [{rep["code"]}]  {name}: {len(rep["problems"])} 条候选', file=sys.stderr)
+    for error in errors:
+        print(f'ERROR {rule}（jev，未阻塞）：{error}', file=sys.stderr)
+    return errors
 
 
 def render(rule, meta, rep, passed, skipped, pending):
@@ -151,6 +180,17 @@ def level_of(cfg, rule):
 
 
 def execute(stage, cfg, skipped, context):
+    """jev 出错汇总放在 finally：fatal 提前返回、退出 2、HookError 时也要打印。"""
+    jev_errors = []
+    try:
+        return run_rules(stage, cfg, skipped, context, jev_errors)
+    finally:
+        if jev_errors:
+            print(f'Jev 规则出错 {len(jev_errors)} 条（未阻塞，已逐条打印）：'
+                  + ', '.join(dict.fromkeys(rule for rule, _ in jev_errors)), file=sys.stderr)
+
+
+def run_rules(stage, cfg, skipped, context, jev_errors):
     rules = cfg[stage]['rules']
     passed, skip_list, failures = [], [], []
     for i, rule in enumerate(rules):
@@ -166,16 +206,27 @@ def execute(stage, cfg, skipped, context):
         if meta['interface'] == 'cpp':
             command = [sys.executable, '-I', str(HOME.parent / 'lint/core/hook.py'), rule]
         level = level_of(cfg, rule)
+        jev = meta['kind'] == 'jev'
         failed = advisory = False
         # Kill the rule process group on timeout, including formatter children.
-        with subprocess.Popen(command, stdin=subprocess.PIPE,
-                              stdout=subprocess.PIPE, text=True, start_new_session=True) as p:
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE if jev else None, text=True, start_new_session=True) as p:
             try:
-                out, _ = p.communicate(json.dumps(context), timeout=cfg['timeout_seconds'])
+                out, err = p.communicate(json.dumps(context), timeout=cfg['timeout_seconds'])
+                code = p.returncode
             except subprocess.TimeoutExpired:
                 os.killpg(p.pid, signal.SIGKILL)
                 p.communicate()
-                raise HookError(f'{rule}: timeout; remaining rules not run') from None
+                if not jev:
+                    raise HookError(f'{rule}: timeout; remaining rules not run') from None
+                out, err, code = '', f'killed after {cfg["timeout_seconds"]}s\n', None
+            if jev:
+                errors = jev_outcome(rule, meta['name'], level, code, out, err)
+                jev_errors += [(rule, e) for e in errors]
+                if code == 0:
+                    print(f'PASS {rule}', file=sys.stderr)
+                    passed.append(rule)
+                continue
             if p.returncode == 1:
                 rep = parse_report(rule, out)
                 if level in BLOCKING:
@@ -271,12 +322,14 @@ def rule_input():
     return json.load(sys.stdin)
 
 
-def report(code, problems, fix=None):
+def report(code, problems, fix=None, errors=None):
     """Emit the standard failure report on stdout; the runner renders it. Returns the rule exit code."""
-    if not problems:
+    if not problems and not errors:
         return 0
     body = {'code': code, 'problems': problems}
     if fix:
         body['fix'] = fix
+    if errors:
+        body['errors'] = errors
     print(json.dumps(body, ensure_ascii=False))
     return 1

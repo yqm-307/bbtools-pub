@@ -9,6 +9,8 @@ RULES = Path(__file__).resolve().parents[1] / 'rules'
 META_KEYS = {'id', 'name', 'description', 'interface', 'kind', 'fix', 'docs'}
 OPTIONAL_KEYS = {'default_enabled', 'options'}
 ID = re.compile(r'[A-Za-z][A-Za-z0-9-]*')
+# auto: 现场确定性检查；attested: 只核对提交的证据；jev: 交 Jev 模型判定，只告警，出错不阻塞。
+KINDS = ('auto', 'attested', 'jev')
 
 
 def load_meta(rule):
@@ -24,15 +26,21 @@ def load_meta(rule):
         raise ValueError(f'{rule}: missing {sorted(missing)}, unknown {sorted(unknown)} meta keys')
     if any(not isinstance(meta[k], str) or not meta[k].strip() for k in META_KEYS):
         raise ValueError(f'{rule}: required meta values must be nonempty strings')
-    if (meta['id'] != rule or meta['kind'] not in ('auto', 'attested')
+    if (meta['id'] != rule or meta['kind'] not in KINDS
             or meta['interface'] not in ('cpp', 'git-change', 'git-push')):
         raise ValueError(f'{rule}: invalid id/interface/kind')
+    if meta['kind'] == 'jev' and meta['interface'] == 'cpp':
+        raise ValueError(f'{rule}: jev rules need a Git interface; full scans never call models')
     if type(meta.get('default_enabled', False)) is not bool:
         raise ValueError(f'{rule}: default_enabled must be boolean')
     options = meta.get('options', {})
     if not isinstance(options, dict) or any(type(v) is not int or v < 1 for v in options.values()):
         raise ValueError(f'{rule}: option defaults must be positive integers')
     return meta
+
+
+def is_jev(rule):
+    return (RULES / rule / 'meta.toml').is_file() and load_meta(rule)['kind'] == 'jev'
 
 
 def defaults():

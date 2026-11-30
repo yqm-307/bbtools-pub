@@ -3,7 +3,7 @@ import copy
 import re
 from pathlib import Path
 import tomllib
-from registry import ID, defaults, load_meta
+from registry import ID, defaults, is_jev, load_meta
 
 CONFIG = '.config/lint.toml'
 # 阻断级别：fatal 首错即停、error 记为未通过继续执行其余规则；warn/notice 只报告不放行失败。
@@ -77,8 +77,8 @@ def validate(data):
         raise ValueError('format: expected nonempty binary')
     if not isinstance(cfg['rules'], dict):
         raise ValueError('rules must be a table')
-    for rule in ('header-implementation', 'doc-link', 'co-change'):
-        if any(rule in cfg[stage]['rules'] for stage in ('commit', 'push')):
+    for rule in dict.fromkeys(cfg['commit']['rules'] + cfg['push']['rules']):
+        if rule in ('header-implementation', 'doc-link', 'co-change') or is_jev(rule):
             settings = cfg['rules'].setdefault(rule, {})
             if not isinstance(settings, dict) or settings.setdefault('level', 'warn') not in ('warn', 'notice'):
                 raise ValueError(f'{rule} is warning-only (warn or notice)')

@@ -1,6 +1,6 @@
 # 本地 Git hooks
 
-Git 入口保持不变，规则已统一放入 `tools/lint/rules/`。Python 3.11+ 标准库，Linux/WSL；不联网、不调用模型、不改源码，不替代 CI、分支保护或发布审批。
+Git 入口保持不变，规则已统一放入 `tools/lint/rules/`。Python 3.11+ 标准库，Linux/WSL；不改源码，不替代 CI、分支保护或发布审批。静态规则不联网、不调用模型；显式启用的 `jev-` 规则会联网请 Jev 判定，只告警、出错不阻塞，见 [Jev 判定规则](../lint/README.md#jev-判定规则)。
 
 - `hooks/commit-msg` → `stages/commit/main.py`：读取提交消息与 index 快照。
 - `hooks/pre-push` → `stages/push/main.py`：读取 Git 提供的实际推送对象。

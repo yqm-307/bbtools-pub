@@ -1,0 +1,14 @@
+id = "jev-parallel-protocol"
+name = "同协议平行实现"
+description = "本次改动的类与另一文件的类共用多个方法名且互不继承时，由 Jev 判断是否把同一状态机或协议写了两遍（只告警，Jev 出错不阻塞）"
+interface = "git-change"
+kind = "jev"
+fix = "让新类复用已有实现的状态机，或把共用的阶段协议抽成一个核心；确属不同语义时在 review 里写明理由，误报用 scope.exclude 排除"
+docs = "tools/lint/README.md"
+
+[options]
+min_shared = 3
+warn_pct = 60
+review_pct = 30
+max_pairs = 8
+call_timeout = 20
