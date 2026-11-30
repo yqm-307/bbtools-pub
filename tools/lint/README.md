@@ -1,6 +1,6 @@
 # 可组合 lint
 
-规则独立于 Git 阶段；同一 C++ 检查用于全量存量清单和 hook 改动文件。Python 3.11+ 标准库，无安装依赖，不联网、不改源码、不调用模型、不自动启用 hook 或接入 CI。告警是人工复核候选，不是缺陷判决。
+规则独立于 Git 阶段；同一 C++ 检查用于全量存量清单和 hook 改动文件。Python 3.11+ 标准库，无安装依赖，不改源码、不自动启用 hook 或接入 CI。静态规则不联网、不调用模型；`kind = "jev"` 的规则经本机 `jev` CLI 联网请 Jev 判定，只告警、出错不阻塞，见 [Jev 判定规则](#jev-判定规则)。告警是人工复核候选，不是缺陷判决。
 
 ## 快速接入
 
@@ -136,6 +136,25 @@ CHECKS = [Check('example-marker', 'explicit-review-marker', 'clue', check,
 - **告警**。header-implementation 在改动涉及的接口头函数上报告能识别的模板体，以及带分支、循环、加锁、分配等线索的普通函数体。输出位置和目标文件建议。该规则只允许 `warn` 或 `notice`，普通 getter、需要调用处可见的 constexpr 定义和 `__T` 实现头可保留。词法匹配仅为人工挑选候选，复杂语法可能漏报。
 - **运行边界**。提交看暂存对象，推送看各目标树相对基线的净变更。工具和配置错误保持退出码 2。规则集读取本地工作区配置，Git 的 `--no-verify` 仍可绕过客户端。托管端强制合入需要独立的 required check。
 
+### Jev 判定规则
+
+两类检查意图不同，不互相补位：静态规则（`auto`/`attested`）离线、确定、可复现，覆盖不到的报「未覆盖」；`jev` 规则先由代码找候选、抽事实，再请 [Jev](https://docs.typesafe.ai/primitives)（TypeSafe System One 决策模型）对候选给概率，结论有波动，需要联网。默认关闭，规则 ID 统一以 `jev-` 开头。
+
+- **只告警**。`kind = "jev"` 的级别只能是 `warn`/`notice`，接口只能是 `git-change`/`git-push`，不进 `scan.rules`。Jev 只判代码给出的候选，不放行其他规则，也不替代人工审查。
+- **出错不阻塞**。Jev 不可用、超时、答复不合法，以及规则进程超时、崩溃、报告不合法，都打印 `ERROR <rule>（jev，未阻塞）：…` 并在结尾汇总，退出码由其余规则决定；出错不会被当成零命中。规则报告可在 `problems` 之外带非空字符串数组 `errors`，列出未判定的条目。
+- **调用与审计**。规则复用 `core/jev.py`，经 `jev ask` 调用，密钥与网关由 CLI 管理，本仓不读写凭据。每次调用向 `<git common dir>/bbt-lint/jev.jsonl` 追加请求哈希、模型版本、答案、耗时与错误，供回放。
+- **只在本地或 review 时跑**。CI 不配网关密钥，不把 jev 规则加进 CI 或 required check。改问法、卡片字段，或 Jev 升级后，先重跑该规则的校准再合入。
+
+`jev-parallel-protocol`（同协议平行实现）：本次改动涉及的类与另一文件的类共用至少 `min_shared = 3` 个非通用方法名、且互不继承时，把两边的协议卡片（方法表、阶段枚举、每个方法用到的阶段与调用）按正反两种顺序各问 Jev 一次「二者是什么关系」，取 `reimplements` 概率的较小值 s。s ≥ `warn_pct = 60`% 告警，`review_pct = 30`% ≤ s < 60% 标为待人工，其余不报。每次最多判定 `max_pairs = 8` 对，单次调用 `call_timeout = 20` 秒，超出的对记 error。方法名全换掉的重写拿不到候选，宏和模板可能漏抽。问法与阈值的来源、校准结果见 [calibration](rules/jev-parallel-protocol/calibration/README.md)。
+
+```toml
+[commit]
+rules = ["whitespace", "format", "jev-parallel-protocol"]
+
+[rules.jev-parallel-protocol]
+level = "warn"
+```
+
 ### 目录布局规则（默认关闭）
 
 new-root 和 third-party-layout 比较 base 与目标 tree 的目录形态，不读工作区，也不内置任何仓名、顶层目录或 gitlink 白名单：允许项全部来自配置。两者都是 `git-change` 规则，只能加入 `commit.rules` 或 `push.rules`，加入 `scan.rules` 按非 C++ 规则返回 2。
@@ -160,9 +179,9 @@ allowed_gitlinks = ["third-party/example-dep"]
 - `interface = "cpp"`：`main.py` 导出 `check(source, options)`，返回或 yield `(行号, 消息, 符号)`；行号从 1 开始，无符号用空字符串。两种入口调用同一函数。`source` 提供 `path/text/code/pairs/classes/line(offset)/top_classes()/variable_comments()/in_body(offset)/exists(path)`；`code` 已屏蔽字符串、注释和预处理行。不可变源码、词法信息与目录存在性由 core 提供，不要自行重读工作区文件。
 - `interface = "git-change"`：兼容既有空白、格式、注释形态、模板路径和目录布局检查，stdin JSON 提供 `config/base/tree` 或 push `updates`；通过 `staged.contexts()` 取得改动范围。
 - `interface = "git-push"`：ticket、审查证据、密钥等既有推送检查，需要推送上下文，不伪造全量源码扫描的证据。Git 专用规则不加入 `scan.rules`；加入会返回 2。
-- `kind = "auto"` 表示现场检查，`attested` 表示只核对提交的证据，不执行实际审查。
+- `kind = "auto"` 表示现场检查，`attested` 表示只核对提交的证据，不执行实际审查，`jev` 表示请 Jev 判定，只告警、出错不阻塞，见 [Jev 判定规则](#jev-判定规则)。
 
-Git 专用脚本通过返回 0；违规退出 1，并在 stdout 输出一个 JSON 对象：`code`（`E-` 开头大写错误码）、非空字符串数组 `problems`、可选 `fix`。可复用 `runner.report()` / `RuleFail`。工具错误退出 2；以 1 退出却没有合法报告仍是 ERROR。C++ 规则无需重复这层进程协议，由适配器处理。目录内代码是受信任本地插件，不是沙箱；不要联网、修改源码或启动脱离进程组的后台任务。全量入口在本进程加载 C++ 检查；hook 用独立进程隔离并限制运行时间。
+Git 专用脚本通过返回 0；违规退出 1，并在 stdout 输出一个 JSON 对象：`code`（`E-` 开头大写错误码）、非空字符串数组 `problems`、可选 `fix`；`jev` 规则还可带 `errors`。可复用 `runner.report()` / `RuleFail`。工具错误退出 2；以 1 退出却没有合法报告仍是 ERROR。C++ 规则无需重复这层进程协议，由适配器处理。目录内代码是受信任本地插件，不是沙箱；除 `jev` 规则经 `core/jev.py` 请求 Jev 外，不要联网，也不要修改源码或启动脱离进程组的后台任务。全量入口在本进程加载 C++ 检查；hook 用独立进程隔离并限制运行时间。
 
 新增一条规则不改 runner：
 
