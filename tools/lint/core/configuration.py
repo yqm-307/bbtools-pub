@@ -77,10 +77,11 @@ def validate(data):
         raise ValueError('format: expected nonempty binary')
     if not isinstance(cfg['rules'], dict):
         raise ValueError('rules must be a table')
-    if any('header-implementation' in cfg[stage]['rules'] for stage in ('commit', 'push')):
-        settings = cfg['rules'].setdefault('header-implementation', {})
-        if not isinstance(settings, dict) or settings.setdefault('level', 'warn') not in ('warn', 'notice'):
-            raise ValueError('header-implementation is warning-only (warn or notice)')
+    for rule in ('header-implementation', 'co-change'):
+        if any(rule in cfg[stage]['rules'] for stage in ('commit', 'push')):
+            settings = cfg['rules'].setdefault(rule, {})
+            if not isinstance(settings, dict) or settings.setdefault('level', 'warn') not in ('warn', 'notice'):
+                raise ValueError(f'{rule} is warning-only (warn or notice)')
     for rule, settings in cfg['rules'].items():
         meta = load_meta(rule)
         if not isinstance(settings, dict) or set(settings) - {'level', 'options'}:
