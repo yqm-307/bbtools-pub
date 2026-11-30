@@ -278,7 +278,7 @@ class HooksTest(unittest.TestCase):
                 self.assertTrue((SOURCE.parents[1] / meta['docs']).is_file(), meta['docs'])
                 names.add(rule.name)
         canonical = {'T000', 'T101', 'T102', 'T201', 'T202', 'T301', 'T302', 'T303', 'T304',
-                     'T401', 'T501', 'T601', 'comment-form', 'coroutine-sugar', 'format', 'func-naming',
+                     'T401', 'T501', 'T601', 'co-change', 'comment-form', 'coroutine-sugar', 'doc-link', 'format', 'func-naming',
                      'header-implementation', 'llm-review', 'new-root', 'retired-symbol', 'review-ticket',
                      'secrets', 'template-layout', 'third-party-layout', 'whitespace'}
         self.assertLessEqual(canonical, names, '存量规则缺失：目录被删除或改名时须同步本测试')

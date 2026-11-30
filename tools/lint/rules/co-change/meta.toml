@@ -1,0 +1,11 @@
+id = "co-change"
+name = "共变关联提示"
+description = "改动了与某文件历史强共变（git 常一起改）的文件、但本次未改它，提示 review 检查（启发式 warn/notice，读耦合导出）"
+interface = "git-change"
+kind = "auto"
+fix = "review 时检查提示的关联文件是否需同步修改；确不需改用 scope.exclude 排除该文件路径放行"
+docs = "tools/lint/README.md"
+[options]
+min_degree = 50
+min_shared = 4
+max_changed = 20

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-30",
+  "commit": "4545f64dc07937988af3a2afa6a50119ba10a9e4",
+  "base": "6384d2624ab5dfd9d5c919adf5d8847bd465610f",
+  "result": "pass",
+  "reviewer": "独立审查子代理 GPT-6.2 Astra（非实现者，Hermes delegation）",
+  "summary": "doc-link（文件引用识别，warn 级）与 co-change（gitfault 导出驱动的共变关联提示，warn 级）两条规则各自经独立审查 pass（doc-link 5 轮、co-change 2 轮，缺陷均修复）。合并提交 4545f64 经定向独立核验为两已审分支（532b1e3、3b7606d）的干净并集：9 文件无意外改动，configuration.py warning-only 元组与 test_hooks.py canonical 集合同时登记两规则，无冲突标记残留，两规则文件与源分支逐字一致。复跑：doc-link+co-change 41/41、git-hooks 42/42、lint 352 过+1 既有 lizard 环境错（test_design_review 需 lizard 1.25.0，与本改动无关）。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "两条规则各自独立审查 pass；合并提交定向核验为干净并集、冲突解决正确、指定套件绿。",
+      "evidence": {
+        "reviewer": "GPT-6.2 Astra（独立子代理，非实现者）",
+        "scope": "6384d26..4545f64：doc-link + co-change 规则及共享 configuration.py/test_hooks.py 合并；deleg_57f3ee41（doc-link pass）、deleg_7f4c7cb4（co-change pass）、deleg_93d7632f（合并并集 pass）"
+      }
+    }
+  ]
+}
