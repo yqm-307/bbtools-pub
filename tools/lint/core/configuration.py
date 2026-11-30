@@ -77,7 +77,7 @@ def validate(data):
         raise ValueError('format: expected nonempty binary')
     if not isinstance(cfg['rules'], dict):
         raise ValueError('rules must be a table')
-    for rule in ('header-implementation', 'doc-link'):
+    for rule in ('header-implementation', 'doc-link', 'co-change'):
         if any(rule in cfg[stage]['rules'] for stage in ('commit', 'push')):
             settings = cfg['rules'].setdefault(rule, {})
             if not isinstance(settings, dict) or settings.setdefault('level', 'warn') not in ('warn', 'notice'):
