@@ -7,14 +7,16 @@
 | `build_cases.py` | 从固定提交重建 `cases.jsonl`，抽取与规则同一套代码 |
 | `cases.jsonl` | 104 个样本：真实候选 74 对（重复 2、灰区 20、不是 52），派生 30 对 |
 | `calibrate.py` | 用规则线上的问法回放，正反顺序各问一次，打印分组统计与阈值扫描 |
-| `results.jsonl` | 最近一次回放的逐条概率 |
+| `results.jsonl`（仓外） | 最近一次回放的逐条概率，不提交到本仓库 |
 
 ```sh
 C=<放 bbtools 各仓的目录>
 python3 -I build_cases.py --snap co-main=$C/bbtools-coroutine@c7124dd --snap co-442=$C/bbtools-coroutine@e85241b \
   --snap co-presignal-del=$C/bbtools-coroutine@efcdab3 --snap infra=$C/bbtools-infra@fda50f4 \
   --snap fw=$C/bbt-framework@ed4857f
-rm -f results.jsonl && python3 -I calibrate.py   # 约 210 次 jev ask；网关抖动后不删 results.jsonl 重跑可续上
+OUT=/path/to/external-evidence/jev-parallel-protocol/results.jsonl
+mkdir -p "$(dirname "$OUT")"
+rm -f "$OUT" && python3 -I calibrate.py --out "$OUT"   # 约 210 次 jev ask；网关抖动后保留 OUT 可续跑
 ```
 
 ## 标注
