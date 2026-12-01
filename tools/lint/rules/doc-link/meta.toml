@@ -4,4 +4,4 @@ description = "识别 Markdown 相对文件引用候选：目标不存在或 #�
 interface = "git-change"
 kind = "auto"
 fix = "修正链接路径或标题锚点；误报用行内 doc-link:allow 或 scope.exclude 放行；目标随代码移动时同一提交更新引用"
-docs = "docs/cpp/comments.md"
+docs = "tools/lint/rules/doc-link/README.md"

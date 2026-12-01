@@ -2,3 +2,7 @@
 # submodule 被消费时，不忽略会让消费仓的 submodule 一直显示有改动。
 __pycache__/
 *.py[cod]
+.venv-complexity/
+
+# Jev 校准逐条回放结果只作为仓外证据保存，不纳入规范仓库。
+tools/lint/rules/jev-parallel-protocol/calibration/results.jsonl
