@@ -1,0 +1,42 @@
+schema_version = 2
+timeout_seconds = 60
+enforce_blocks = true
+
+[scan]
+rules = ["T101", "T301", "T302", "T304", "T401", "T501", "func-naming"]
+
+[commit]
+# 规则源仓先以告警校准命名词表，消费者仓只在 scan 中观察。
+rules = ["whitespace", "format", "comment-form", "template-layout", "new-root", "third-party-layout", "header-implementation", "func-naming"]
+
+[push]
+rules = ["header-implementation", "func-naming", "review-ticket", "llm-review", "format", "secrets"]
+
+[layout]
+allowed_roots = ["docs", "tools", "third-party", ".config", ".github"]
+allowed_gitlinks = ["third-party/bbt-agent-toolkit"]
+
+[scope]
+exclude = ["third-party/*", ".worktrees/*", ".venv-complexity/*"]
+
+[format]
+binary = "clang-format"
+
+[rules.header-implementation]
+level = "notice"
+
+[rules.func-naming]
+level = "warn"
+
+# 规范示例故意展示布局和命名语义，不作为自身规则的被测产品代码。
+[[exclude]]
+rule = "T302"
+path = "docs/cpp/examples/*"
+symbol = "*"
+reason = "教学示例文件名服务于章节主题，不要求与示例类型同名"
+
+[[exclude]]
+rule = "func-naming"
+path = "docs/cpp/examples/*"
+symbol = "*"
+reason = "教学示例用于展示语义和注释结构，不作为规则源仓产品 API"

@@ -42,7 +42,7 @@ lint/
 
 Git 入口保留在 `tools/git-hooks/hooks/`；阶段目录只保留入口，规则全部放在本目录。Git 范围、ticket 与历史配置名在 Git 适配层处理，C++ 核心不内置仓名、协议名或项目排除项。`format` 在 commit/push 共用一份实现。
 
-全量模式读取工作区 `.h/.hh/.hpp/.hxx/.c/.cc/.cpp/.cxx`，不跟随源码软链接。文本 stdout 为 `file:line rule warn message`，stderr 为覆盖摘要；JSON 包含有效配置、逐项命中、按规则计数、排除文件、抑制数量及解析不完整文件。路径相对 `--root`；计数是诊断条目数，不是缺陷数。
+全量模式读取工作区 `.h/.hh/.hpp/.hxx/.c/.cc/.cpp/.cxx`，不跟随源码软链接。文本 stdout 为 `file:line rule warn message`，stderr 为覆盖摘要；JSON 包含有效配置、逐项命中、按规则计数、候选计数、覆盖缺口计数、排除文件、抑制数量及解析不完整文件。规则元数据的 `report_class` 默认为 `candidate`，覆盖类规则显式写 `report_class = "coverage"`。`counts` 保留全部诊断条目，`candidate_counts` 排除覆盖类规则，`coverage_counts` 只记录覆盖类规则。路径相对 `--root`；计数是诊断条目数，不是缺陷数。
 
 退出码：全量 **0** 表示未检测到扫描覆盖错误，即使有告警也不返回 1；**2** 表示输入/配置错误、无源码或解析不完整，不是通过。hook **0** 表示没有阻断项（可以有 WARN/NOTE），**1** 表示存在 fatal/error 级违规，**2** 表示工具/配置/解析错误；错误不能用 warn 降级。hook 按配置顺序执行：fatal 级违规首错即停，error 级违规记为未通过、继续执行其余规则、结尾统一报告并退出 1；warn 打印逐条诊断并放行，notice 只打印一行简注并放行，两者都不能称为 PASS。
 

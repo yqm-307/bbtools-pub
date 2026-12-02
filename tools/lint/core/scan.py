@@ -12,14 +12,16 @@ class Scan:
         self.rows, self.partial, self.excluded = [], set(), []
         self.files, self.suppressed = 0, Counter()
         self.checks = []
+        self.report_classes = {}
         for rule in dict.fromkeys(['T000', *rules]):
             meta = load_meta(rule)
             if meta['interface'] != 'cpp':
                 raise ValueError(f'{rule}: this entry requires C++ source rules, not Git evidence checks')
+            self.report_classes[rule] = meta.get('report_class', 'candidate')
             self.checks.append((rule, load_check(rule), rule_options(config, rule, meta)))
 
     def emit(self, path, line, rule, message, symbol=''):
-        if rule == 'T000':
+        if self.report_classes.get(rule, 'candidate') == 'coverage':
             self.partial.add(path)
         for item in self.config['exclude']:
             if (item['rule'] == rule and fnmatchcase(path, item['path'])
@@ -62,9 +64,21 @@ class Scan:
         self.text(path, text, lambda p: (self.root / p).is_file())
 
     def report(self):
+        findings = sorted(self.rows, key=lambda r: (r['file'], r['line'], r['rule']))
+        coverage_rules = sorted(rule for rule, report_class in self.report_classes.items()
+                                if report_class == 'coverage')
+        coverage_findings = [row for row in findings if row['rule'] in coverage_rules]
+        candidate_findings = [row for row in findings if row['rule'] not in coverage_rules]
         return {'schema_version': 1, 'tool_version': '2', 'root': str(self.root), 'config': self.config,
                 'coverage': {'mode': 'lexical_candidates_not_semantic_validation',
                              'files_scanned': self.files, 'partial_files': sorted(self.partial),
                              'excluded_files': self.excluded, 'suppressed': dict(self.suppressed)},
-                'counts': dict(Counter(r['rule'] for r in self.rows)),
-                'findings': sorted(self.rows, key=lambda r: (r['file'], r['line'], r['rule']))}
+                'coverage_rules': coverage_rules,
+                # Keep the original aggregate for consumers that already read it.
+                'counts': dict(Counter(r['rule'] for r in findings)),
+                'candidate_counts': dict(Counter(r['rule'] for r in candidate_findings)),
+                'coverage_counts': dict(Counter(r['rule'] for r in coverage_findings)),
+                'summary': {'findings': len(findings),
+                            'candidate_findings': len(candidate_findings),
+                            'coverage_findings': len(coverage_findings)},
+                'findings': findings}

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-02",
+  "commit": "98b194044c5ee4c77aac12c13e7a36627dc38912",
+  "base": "f715fa995ea46938c86229f7e5b1ce4a29bbf829",
+  "result": "pass",
+  "reviewer": "独立审查子代理（deleg_a6da51a8）",
+  "summary": "固定 pub lint workflow 的 LLVM 23 clangd 依赖，校验安装脚本 SHA-256 和 23.1.x 版本，删除重复安装步骤，未发现阻塞问题。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "复核最终 workflow 的 LLVM 23 安装顺序、脚本 SHA 校验、PATH 设置、clangd 版本断言和后续 Python 测试环境。",
+      "evidence": {
+        "reviewer": "独立审查子代理（deleg_a6da51a8）",
+        "scope": "f715fa995ea46938c86229f7e5b1ce4a29bbf829..98b194044c5ee4c77aac12c13e7a36627dc38912，覆盖 .github/workflows/lint.yml 的 clangd runner 依赖修复"
+      }
+    }
+  ]
+}
