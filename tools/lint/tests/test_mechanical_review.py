@@ -43,6 +43,7 @@ class MechanicalScanTest(LintCase):
                  'bbt_co_async(int) ns::read(int x) const\n'
                  '{\n'
                  '    if (x) { return bbt_co_bind(task); }\n'
+                 '    if constexpr (true) { return bbt_co_bind(constexpr_task); }\n'
                  '    auto nested = [] { return bbt_co_bind(other); };\n'
                  '    // return bbt_co_bind(comment);\n'
                  '    auto literal = R"(return bbt_co_bind(string);)";\n'
@@ -53,7 +54,10 @@ class MechanicalScanTest(LintCase):
                  'bbt_co_async(int) direct() { bbt_co_return bbt_co_await read_direct(); }\n'
                  'WRAP(bbt_co_async(int) generated() { return bbt_co_bind(task); })\n')
         rows = self.findings(self.scan_json(), ASYNC)
-        self.assertEqual([(r['line'], r['symbol']) for r in rows], [(3, 'ns::read')])
+        self.assertEqual([(r['line'], r['symbol']) for r in rows], [
+            (3, 'ns::read'),
+            (4, 'ns::read'),
+        ])
 
     def test_type_role_direct_evidence(self):
         self.put('a.cc', ROLE_BODY +

@@ -257,7 +257,7 @@ python3 -B <pub>/tools/lint/lint.py \
 
 | 规则 | 可核对的触发事实与复核动作 |
 |---|---|
-| `async-implementation-style` | 在可辨认的 `bbt_co_async(T) Name(...)` 定义中发现显式 `bbt_co_bind(...)` 调用，定位到绑定标识符。核对是否需要惰性执行、保存操作后再消费、detached 提交、参数或 owner 保活。若代码只需要在当前协程中顺序执行，再考虑直接写 `bbt_co_await` 和 `bbt_co_return`。 |
+| `async-implementation-style` | 在可辨认的 `bbt_co_async(T) Name(...)` 定义中发现显式 `bbt_co_bind(...)` 调用，定位到绑定标识符。普通 `if`、`if constexpr`、循环和 `switch` 分支会递归检查。核对是否需要惰性执行、保存操作后再消费、detached 提交、参数或 owner 保活。若代码只需要在当前协程中顺序执行，再考虑直接写 `bbt_co_await` 和 `bbt_co_return`。复杂宏、条件编译和无法确定边界的代码按覆盖缺口处理，不猜测。 |
 | `type-role` | 在具名 `struct` 定义上报告直接证据，例如 `private section`、`member function`、`constructor`、`destructor`、`virtual function` 和 `base class`。定位到 `struct` 关键字。结合类型实际职责判断是否需要封装状态、行为或生命周期。仅声明公开字段的记录和只有静态操作的类型不会触发，`class` 不参与此检查。 |
 | `header-implementation` | 定位到接口头中可辨认的定义体起始行。沿用模板体及普通函数的分支、循环、锁和分配等线索。`__T` 实现头、`constexpr` / `consteval` 函数和无非平凡线索的普通 getter 可保留。评估是否需要实现可见性或有意采用 header-only，合理的例外可按符号登记。 |
 

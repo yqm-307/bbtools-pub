@@ -6,7 +6,7 @@ ASYNC = re.compile(r'\bbbt_co_async\s*\(')
 FUNCTION = re.compile(r'\s*((?:[A-Za-z_]\w*\s*::\s*)*[A-Za-z_]\w*)\s*\(')
 BODY = re.compile(r'\s*(?:(?:const|volatile|noexcept|override|final)\b\s*|&&?\s*)*\{')
 TOKEN = re.compile(r'\bbbt_co_bind\s*\(|[({\[]')
-CONTROL = re.compile(r'\b(?:if|for|while|switch|catch)\s*$')
+CONTROL = re.compile(r'\b(?:if|for|while|switch|catch)(?:\s+constexpr)?\s*$')
 BLOCK = re.compile(r'\b(?:else|try|do)\s*$')
 
 
