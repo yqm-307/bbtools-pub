@@ -282,7 +282,8 @@ class HooksTest(unittest.TestCase):
                      'header-implementation', 'jev-parallel-protocol', 'llm-review', 'new-root', 'retired-symbol',
                      'review-ticket', 'secrets', 'template-layout', 'third-party-layout', 'whitespace'}
         self.assertLessEqual(canonical, names, '存量规则缺失：目录被删除或改名时须同步本测试')
-        self.assertLessEqual(names, canonical | {'nested-type-alias'}, '新增规则须在此登记并附 meta/docs')
+        self.assertLessEqual(names, canonical | {'nested-type-alias', 'async-implementation-style', 'type-role'},
+                             '新增规则须在此登记并附 meta/docs')
         runner.HOME = SOURCE  # the template must itself be a loadable skeleton
         template = runner.tomllib.loads((SOURCE.parent / 'lint/rules/_template/meta.toml').read_text())
         self.assertEqual(set(template), runner.META_KEYS)

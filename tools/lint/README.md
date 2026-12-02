@@ -55,7 +55,7 @@ hook 违规级别（`[rules.<id>].level`，默认 `fatal`）：
 | `warn` | 逐条打印诊断，放行 | 人工复核候选 |
 | `notice` | 一行简注（规则名与条数），放行 | 低优先候选，只提示存在感 |
 
-工具/配置/解析错误始终是退出码 2，不属于任何 level、不能降级。schema 1 的旧配置没有 level 概念，行为等同全部 fatal（与原 block 一致）；唯一的例外是 header-implementation，它在两种 schema 下都被固定为 warn/notice。
+工具/配置/解析错误始终是退出码 2，不属于任何 level、不能降级。schema 1 的旧配置不接受 level，仍按各规则的既有默认级别运行。`header-implementation` 在两种 schema 下默认 `warn`。schema 2 可以显式选 `notice`、`warn`、`error` 或 `fatal`。
 
 hook 的 C++ 候选规则扫描本次改动文件的完整内容：commit 使用 index 冻结 tree，push 使用实际推送对象和旧远端/新分支边界；不读未暂存源码，不扫描无改动文件。头实现配对也基于同一 Git tree。既有 `comment-form` 仍只检查与新增/修改行相交的注释，`secrets` 仍只查新增行，`template-layout` 仍只查新增路径，其他既有检查的范围不变。
 
@@ -133,7 +133,7 @@ CHECKS = [Check('example-marker', 'explicit-review-marker', 'clue', check,
 [示例配置](config.example.toml) 在两个阶段都运行 whitespace、format、comment-form、template-layout、retired-symbol 和 header-implementation。前三项按现有范围检查。template-layout 拦截新增的旧式路径。推送额外执行 review-ticket、llm-review 和 secrets。采用前核对本仓排除路径、退役名与原有检查，迁移到单一配置并启用两个 Git 入口。
 
 - **阻断**。retired-symbol 只在 `[[retired]].path` 匹配的手写 C/C++ 文件逐行检查本次新增或改动的物理行。匹配完整标识符，跳过字符串、注释和 include 路径。显式路径独立于 `scope.exclude`，使已列入退役范围的测试接缝也能被检查。宏拼接、跨行拼写和文档迁移需要另行验收。
-- **告警**。header-implementation 在改动涉及的接口头函数上报告能识别的模板体，以及带分支、循环、加锁、分配等线索的普通函数体。输出位置和目标文件建议。该规则只允许 `warn` 或 `notice`，普通 getter、需要调用处可见的 constexpr 定义和 `__T` 实现头可保留。词法匹配仅为人工挑选候选，复杂语法可能漏报。
+- **头文件实现候选**。`header-implementation` 在 hook 中只报告与新增或修改行相交的函数定义。证据、例外和配置见[机械评审候选](#机械评审候选)。
 - **运行边界**。提交看暂存对象，推送看各目标树相对基线的净变更。工具和配置错误保持退出码 2。规则集读取本地工作区配置，Git 的 `--no-verify` 仍可绕过客户端。托管端强制合入需要独立的 required check。
 
 ### Jev 判定规则
@@ -177,6 +177,7 @@ allowed_gitlinks = ["third-party/example-dep"]
 每个目录的 `meta.toml` 必填字符串：`id`（等于目录名，配置和机器输出用）、`name`（报告里给人看的短名，全局唯一）、`description`（一句说明，写清命中条件）、`interface`、`kind`、`fix`、`docs`（仓库内规范路径）。三者职责不重叠：`id` 不改名、不翻译，`name` 不重复、不带判断词，`description` 不复述 `name`。ID 匹配 `[A-Za-z][A-Za-z0-9-]*`。可选：布尔 `default_enabled`（默认 false）、`[options]` 正整数默认阈值。缺项、多余键、非法值均拒绝。
 
 - `interface = "cpp"`：`main.py` 导出 `check(source, options)`，返回或 yield `(行号, 消息, 符号)`；行号从 1 开始，无符号用空字符串。两种入口调用同一函数。`source` 提供 `path/text/code/pairs/classes/line(offset)/top_classes()/variable_comments()/in_body(offset)/exists(path)`；`code` 已屏蔽字符串、注释和预处理行。不可变源码、词法信息与目录存在性由 core 提供，不要自行重读工作区文件。
+- `hook_interface = "git-change"`：仅用于具备 `cpp` 接口但还需保留独立 Git 改动范围的规则。快照调用 `check(source, options)`，hook 执行该规则脚本。`header-implementation` 用此接口保留原有的函数定义改动行过滤。
 - `interface = "git-change"`：兼容既有空白、格式、注释形态、模板路径和目录布局检查，stdin JSON 提供 `config/base/tree` 或 push `updates`；通过 `staged.contexts()` 取得改动范围。
 - `interface = "git-push"`：ticket、审查证据、密钥等既有推送检查，需要推送上下文，不伪造全量源码扫描的证据。Git 专用规则不加入 `scan.rules`；加入会返回 2。
 - `kind = "auto"` 表示现场检查，`attested` 表示只核对提交的证据，不执行实际审查，`jev` 表示请 Jev 判定，只告警、出错不阻塞，见 [Jev 判定规则](#jev-判定规则)。
@@ -235,6 +236,36 @@ path = "src/net/Hook.cc"
 symbol = "*"
 reason = "socket/close/usleep 等 libc 同名拦截函数是已发布符号，不可改名"
 ```
+
+## 机械评审候选
+
+在独立的 `review-config.toml` 中显式启用所需检查。未配置时，这三条规则均不进入默认扫描或 hook。
+
+```toml
+schema_version = 2
+
+[scan]
+rules = ["async-implementation-style", "type-role", "header-implementation"]
+```
+
+```sh
+python3 -B <pub>/tools/lint/lint.py \
+  --root <fixed-source-root> \
+  --config <review-config.toml> \
+  --format json
+```
+
+| 规则 | 可核对的触发事实与复核动作 |
+|---|---|
+| `async-implementation-style` | 在可辨认的 `bbt_co_async(T) Name(...)` 定义中发现显式 `bbt_co_bind(...)` 调用，定位到绑定标识符。普通 `if`、`if constexpr`、循环和 `switch` 分支会递归检查。核对是否需要惰性执行、保存操作后再消费、detached 提交、参数或 owner 保活。若代码只需要在当前协程中顺序执行，再考虑直接写 `bbt_co_await` 和 `bbt_co_return`。复杂宏、条件编译和无法确定边界的代码按覆盖缺口处理，不猜测。 |
+| `type-role` | 在具名 `struct` 定义上报告直接证据，例如 `private section`、`member function`、`constructor`、`destructor`、`virtual function` 和 `base class`。定位到 `struct` 关键字。结合类型实际职责判断是否需要封装状态、行为或生命周期。仅声明公开字段的记录和只有静态操作的类型不会触发，`class` 不参与此检查。 |
+| `header-implementation` | 定位到接口头中可辨认的定义体起始行。沿用模板体及普通函数的分支、循环、锁和分配等线索。`__T` 实现头、`constexpr` / `consteval` 函数和无非平凡线索的普通 getter 可保留。评估是否需要实现可见性或有意采用 header-only，合理的例外可按符号登记。 |
+
+报告沿用 JSON schema 1。每条 `findings` 的 `rule` 是稳定 ID，`file` 相对 `--root`，`line` 从 1 开始，`symbol` 为词法提取的函数名或类型名，`message` 记录上表的触发事实及复核动作。用这些字段定位局部源码，按消费仓适用范围和实际例外决定修复、登记例外或关闭候选。全量扫描退出 `0` 允许有候选，`2` 表示工具错误或覆盖不完整。
+
+局部例外在定位行的上一行写 `// bbt-lint: ignore-next-line <rule> -- <reason>`，理由至少含一个非空白字符。范围较大的例外用 `[[exclude]]`，填写 `rule`、`path`、`symbol` 和 `reason`。`coverage.suppressed` 统计配置排除的候选，局部标记在生成候选前生效。
+
+快照检查跳过条件编译区域及跨预处理指令的定义。宏体、复杂签名、匿名类型和无法归属的边界可能漏报。async 检查遍历函数直接作用域和常见控制块，跳过嵌套 callable 与其他调用参数。类型检查只观察直接成员和基类拼写，类型名不参与触发判定。hook 中 `header-implementation` 保留既有词法覆盖行为，另两条规则沿用 C++ hook 的 `T000` 覆盖错误语义。启用后默认 `warn`，消费仓可在 schema 2 中用 `[rules.<id>].level` 选择其他 hook 级别。
 
 ## 覆盖边界与验证
 

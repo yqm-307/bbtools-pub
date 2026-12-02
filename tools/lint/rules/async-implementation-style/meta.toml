@@ -1,0 +1,8 @@
+id = "async-implementation-style"
+name = "协程实现形态"
+description = "bbt_co_async 定义中发现直接作用域内的 bbt_co_bind 调用"
+interface = "cpp"
+kind = "auto"
+report_class = "candidate"
+fix = "核对惰性执行、延后消费、detached 提交或保活理由"
+docs = "tools/lint/README.md"

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-02",
+  "commit": "d9a3f20cdf697dff073fc83adf2382e321d56dbf",
+  "base": "f33e65743aa07e78bbe9fdb6368f457789020e53",
+  "result": "pass",
+  "reviewer": "独立 reviewer（机械 review rules 初审与修复复审）",
+  "summary": "独立审查确认 pub lint 新增 async-implementation-style、type-role 与可配置 header-implementation 候选规则符合 PRD，初审发现并修复 if constexpr 分支漏报，复审确认修复覆盖该路径且未破坏控制流、lambda、预处理、抑制、schema 和 hook 行为。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "初审定位 async-implementation-style 对 if constexpr 的控制流识别缺口，d9a3f20 增加可选 constexpr 匹配和回归用例，独立复审结论 ship。",
+      "evidence": {
+        "reviewer": "builtin:reviewer",
+        "scope": "bbtools-pub f33e65743aa07e78bbe9fdb6368f457789020e53..d9a3f20cdf697dff073fc83adf2382e321d56dbf；新增机械 review 规则、lint core、hook 级别兼容、文档与单测"
+      }
+    }
+  ]
+}

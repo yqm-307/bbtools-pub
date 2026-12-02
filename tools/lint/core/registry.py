@@ -7,7 +7,7 @@ import tomllib
 
 RULES = Path(__file__).resolve().parents[1] / 'rules'
 META_KEYS = {'id', 'name', 'description', 'interface', 'kind', 'fix', 'docs'}
-OPTIONAL_KEYS = {'default_enabled', 'options', 'report_class'}
+OPTIONAL_KEYS = {'default_enabled', 'options', 'report_class', 'hook_interface'}
 ID = re.compile(r'[A-Za-z][A-Za-z0-9-]*')
 # auto: 现场确定性检查；attested: 只核对提交的证据；jev: 交 Jev 模型判定，只告警，出错不阻塞。
 KINDS = ('auto', 'attested', 'jev')
@@ -30,6 +30,8 @@ def load_meta(rule):
     if (meta['id'] != rule or meta['kind'] not in KINDS
             or meta['interface'] not in ('cpp', 'git-change', 'git-push')):
         raise ValueError(f'{rule}: invalid id/interface/kind')
+    if 'hook_interface' in meta and (meta['interface'] != 'cpp' or meta['hook_interface'] != 'git-change'):
+        raise ValueError(f'{rule}: hook_interface = "git-change" requires a cpp scan interface')
     if meta.get('report_class', 'candidate') not in REPORT_CLASSES:
         raise ValueError(f'{rule}: invalid report_class')
     if meta['kind'] == 'jev' and meta['interface'] == 'cpp':
