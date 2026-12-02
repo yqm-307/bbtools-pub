@@ -1,0 +1,8 @@
+id = "type-role"
+name = "类型职责"
+description = "struct 声明中发现非公开区段、基类或实例操作"
+interface = "cpp"
+kind = "auto"
+report_class = "candidate"
+fix = "核对类型是数据记录还是有行为或寿命约束的实体"
+docs = "tools/lint/README.md"

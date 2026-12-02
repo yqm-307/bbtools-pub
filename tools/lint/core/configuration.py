@@ -78,7 +78,11 @@ def validate(data):
     if not isinstance(cfg['rules'], dict):
         raise ValueError('rules must be a table')
     for rule in dict.fromkeys(cfg['commit']['rules'] + cfg['push']['rules']):
-        if rule in ('header-implementation', 'doc-link', 'co-change') or is_jev(rule):
+        if rule in ('header-implementation', 'async-implementation-style', 'type-role'):
+            settings = cfg['rules'].setdefault(rule, {})
+            if isinstance(settings, dict):
+                settings.setdefault('level', 'warn')
+        if rule in ('doc-link', 'co-change') or is_jev(rule):
             settings = cfg['rules'].setdefault(rule, {})
             if not isinstance(settings, dict) or settings.setdefault('level', 'warn') not in ('warn', 'notice'):
                 raise ValueError(f'{rule} is warning-only (warn or notice)')
