@@ -203,7 +203,7 @@ def run_rules(stage, cfg, skipped, context, jev_errors):
             raise HookError(f'{rule}: missing script {script}')
         meta = load_meta(stage, rule)
         command = [sys.executable, '-I', str(script)]
-        if meta['interface'] == 'cpp':
+        if meta.get('hook_interface', meta['interface']) == 'cpp':
             command = [sys.executable, '-I', str(HOME.parent / 'lint/core/hook.py'), rule]
         level = level_of(cfg, rule)
         jev = meta['kind'] == 'jev'

@@ -44,7 +44,7 @@ def method(signature):
     return '(' in value
 
 
-def members(code, start, end, pairs, access):
+def members(code, start, end, pairs, access, sections=None):
     """Split immediate declarations; skip nested types, bodies and initializers."""
     result = []
     begin = start
@@ -53,6 +53,8 @@ def members(code, start, end, pairs, access):
         access_match = re.match(r'\s*(public|private|protected)\s*:', code[i:end]) if i == begin else None
         if access_match:
             access = access_match[1]
+            if sections is not None:
+                sections.add(access)
             i += access_match.end()
             begin = i
             continue
@@ -91,6 +93,7 @@ class Source:
         self.newlines = [i for i, c in enumerate(text) if c == '\n']
         self.issues = []
         self.classes = []
+        self.directives = []
         self.code = ''
         self.pairs = {}
         self.valid = False
@@ -112,7 +115,14 @@ class Source:
             if directive[1] == 'define' and not re.search(r'\([^)]*\)|\S+\s+\S+', directive[0].split('define', 1)[1].strip()):
                 continue
             self.incomplete(line(directive.start()), 'incomplete: preprocessor branches/macros not expanded')
-        code = re.sub(r'^\s*#' + DIRECTIVE_BODY, lambda m: blank(m[0]), code, flags=re.M)
+        def mask_directive(match):
+            marker = match[0].index('#')
+            directive = match[0][marker + 1:].lstrip().split(maxsplit=1)
+            word = re.match(r'\w+', directive[0]) if directive else None
+            self.directives.append((match.start() + marker, match.end(), word[0] if word else ''))
+            return blank(match[0])
+
+        code = re.sub(r'^\s*#' + DIRECTIVE_BODY, mask_directive, code, flags=re.M)
         pairs = {}
         stack = []
         for i, char in enumerate(code):
@@ -163,6 +173,39 @@ class Source:
     def top_classes(self):
         return [c for c in self.classes if not any(
             other['start'] < c['start'] < other['end'] for other in self.classes)]
+
+    def review_barriers(self):
+        """Spans that would need preprocessor evaluation for candidate attribution."""
+        depth = first = 0
+        for start, end, directive in self.directives:
+            if directive in ('if', 'ifdef', 'ifndef'):
+                if not depth:
+                    first = start
+                depth += 1
+            elif directive == 'endif' and depth:
+                depth -= 1
+                if not depth:
+                    yield first, end
+            elif not depth:
+                yield start, end
+        if depth:
+            yield first, len(self.code)
+
+    def in_arguments(self, offset):
+        return any(start < offset < end and self.code[start] in '(['
+                   for start, end in self.pairs.items())
+
+    def review_ignored_lines(self, rule):
+        pattern = re.compile(r'^\s*\*?\s*bbt-lint:\s*ignore-next-line\s+'
+                             + re.escape(rule) + r'\s+--\s+\S')
+        # The lexer distinguishes directives in comments from identical text in raw strings.
+        for comment in LEXEMES.finditer(self.text):
+            if not comment[0].startswith(('//', '/*')):
+                continue
+            text = comment[0][2:-2] if comment[0].startswith('/*') else comment[0][2:]
+            for offset, line in enumerate(text.splitlines()):
+                if pattern.match(line):
+                    yield self.line(comment.start()) + offset + 1
 
     def in_body(self, offset):
         # ponytail: non-declaration braces count as bodies; AST needed for macro-heavy syntax.
