@@ -6,3 +6,4 @@ kind = "auto"
 fix = "人工核对候选，不自动删除或改名"
 docs = "tools/lint/README.md"
 default_enabled = true
+report_class = "coverage"

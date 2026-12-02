@@ -1,0 +1,43 @@
+name: lint
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tool_tests:
+    name: "Lint and hook tests"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: "拉取代码库与固定版 toolkit"
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: "准备固定版 lizard 测试环境"
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/bbtools-pub-lint"
+          "$RUNNER_TEMP/bbtools-pub-lint/bin/python" -m pip install \
+            --disable-pip-version-check --quiet -r tools/complexity/requirements.txt \
+            "clang-format==23.1.3"
+          echo "LINT_PYTHON=$RUNNER_TEMP/bbtools-pub-lint/bin/python" >> "$GITHUB_ENV"
+      - name: "运行 lint 工具测试"
+        run: "$LINT_PYTHON -B -m unittest discover -s tools/lint/tests -v"
+      - name: "运行 Git hook 测试"
+        run: "$LINT_PYTHON -B -m unittest discover -s tools/git-hooks/tests -v"
+      - name: "扫描仓内 C++ 示例并验证配置"
+        run: |
+          set +e
+          "$LINT_PYTHON" -I tools/lint/lint.py \
+            --root . --config .config/lint.toml --format json > lint-report.json
+          status=$?
+          set -e
+          "$LINT_PYTHON" -I tools/lint/check_report.py lint-report.json "$status"

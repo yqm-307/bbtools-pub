@@ -111,8 +111,33 @@ class ScanEntryTest(LintCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertRegex(p.stdout, r'a\.h:1 T501 warn .*kRpcV2A')
         self.assertIn('files=1', p.stderr)
+        report = self.scan_json()
+        self.assertEqual(report['summary'], {
+            'findings': 1,
+            'candidate_findings': 1,
+            'coverage_findings': 0,
+        })
+        self.assertEqual(report['candidate_counts'], {'T501': 1})
+        self.assertEqual(report['coverage_counts'], {})
+        self.assertEqual(report['coverage_rules'], ['T000'])
         # Warnings alone must not fail the scan (README: 即使有告警也不返回 1).
         self.assertNotEqual(p.returncode, 1)
+
+    def test_report_separates_coverage_from_candidates(self):
+        self.put('partial.cc', '#if defined(OPTIONAL_FEATURE)\nint value;\n#endif\n')
+        self.put('candidate.h', 'int kRpcV2A;\n')
+        self.lint_config(config_text(scan=('T501',)))
+        p = self.scan('--format', 'json')
+        self.assertEqual(p.returncode, 2, p.stderr)
+        report = json.loads(p.stdout)
+        self.assertEqual(report['counts'], {'T000': 1, 'T501': 1})
+        self.assertEqual(report['candidate_counts'], {'T501': 1})
+        self.assertEqual(report['coverage_counts'], {'T000': 1})
+        self.assertEqual(report['summary'], {
+            'findings': 2,
+            'candidate_findings': 1,
+            'coverage_findings': 1,
+        })
 
     def test_default_scan_rules_from_meta(self):
         """Omitting [scan].rules discovers default_enabled rules."""

@@ -52,8 +52,12 @@ def main():
         else:
             for row in report['findings']:
                 print(f'{row["file"]}:{row["line"]} {row["rule"]} warn {row["message"]}')
+        summary = report['summary']
         print(f'lexical scan: files={scan.files}, partial={len(scan.partial)}, '
-              f'warnings={len(scan.rows)}, excluded={len(scan.excluded)}; no semantic pass claimed', file=sys.stderr)
+              f'warnings={summary["findings"]}, '
+              f'candidates={summary["candidate_findings"]}, '
+              f'coverage_gaps={summary["coverage_findings"]}, '
+              f'excluded={len(scan.excluded)}; no semantic pass claimed', file=sys.stderr)
         return 2 if scan.partial else 0
     except (OSError, ValueError) as error:
         print(f'.:1 T000 warn incomplete: {error}', file=sys.stderr)
