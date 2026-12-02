@@ -1,0 +1,8 @@
+id = "review-gate"
+name = "本地 review gate"
+description = "推送前运行确定性 lint、只读 review agent 与 JEV 准入判断"
+interface = "git-push"
+kind = "auto"
+fix = "确认 BBT_REVIEW_BASE_URL、BBT_REVIEW_API_KEY、pi 和 jev 可用，修复 lint 或 review findings 后重新推送"
+docs = "tools/git-hooks/rules/review-gate/README.md"
+default_enabled = false

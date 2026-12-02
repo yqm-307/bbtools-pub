@@ -5,6 +5,7 @@ Git 入口保持不变，规则已统一放入 `tools/lint/rules/`。Python 3.11
 - `hooks/commit-msg` → `stages/commit/main.py`：读取提交消息与 index 快照。
 - `hooks/pre-push` → `stages/push/main.py`：读取 Git 提供的实际推送对象。
 - [lint 机制与扩展](../lint/README.md)：目录、meta、统一配置、规则范围、告警/阻断、超时与退出码的唯一说明。
+- [本地 review gate](rules/review-gate/README.md)：推送前运行 lint、只读 pi review harness 和 JEV 准入判断。
 - [推送与 review ticket](../lint/rules/review-ticket/README.md)：推送范围、凭据字段、生成与核验边界。
 
 ## 本地启用
@@ -19,7 +20,7 @@ git config --local core.hooksPath /absolute/path/to/bbtools-pub/tools/git-hooks/
 
 ## 配置兼容
 
-原 `.config/bbt-git-hooks.toml`（`schema_version = 1`）无需修改；`commit.rules`、`push.rules`、`scope.exclude`、`format.binary` 与默认规则顺序继续有效。原配置缺省 commit 仍为 whitespace → format → comment-form → template-layout；push 仍为 review-ticket → llm-review → format → secrets，全部默认阻断。
+原 `.config/bbt-git-hooks.toml`（`schema_version = 1`）无需修改；`commit.rules`、`push.rules`、`scope.exclude`、`format.binary` 与默认规则顺序继续有效。原配置缺省 commit 仍为 whitespace → format → comment-form → template-layout；push 可配置 review-gate → format → secrets，全部默认阻断。已有依赖 review-ticket / llm-review 的旧配置仍可继续运行，但新接入应使用 review-gate。
 
 新增可组合 C++ 检查、每规则阈值与告警级别使用 [lint schema 2](../lint/README.md#一仓一份配置)，各仓只保留一份配置；工具不会自动迁移或开启新增规则。旧 `.config/bbt-precommit.toml` 不自动读取。
 
