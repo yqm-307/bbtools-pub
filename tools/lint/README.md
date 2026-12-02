@@ -1,6 +1,6 @@
 # 可组合 lint
 
-规则独立于 Git 阶段；同一 C++ 检查用于全量存量清单和 hook 改动文件。Python 3.11+ 标准库，无安装依赖，不改源码、不自动启用 hook 或接入 CI。静态规则不联网、不调用模型；`kind = "jev"` 的规则经本机 `jev` CLI 联网请 Jev 判定，只告警、出错不阻塞，见 [Jev 判定规则](#jev-判定规则)。告警是人工复核候选，不是缺陷判决。
+规则独立于 Git 阶段；同一 C++ 检查用于全量存量清单和 hook 改动文件。Python 3.11+ 标准库，无安装依赖，不改源码、不自动启用 hook 或接入 CI。静态规则不联网、不调用模型；`kind = "jev"` 的规则经本机 `jev` CLI 联网请 Jev 判定，只告警、出错不阻塞。`review-gate` 是独立的 `git-push` 门禁，它通过临时配置调用只读 `pi` harness，并由 JEV 对结构化 review 结果做准入判断，见 [本地 review gate](../git-hooks/rules/review-gate/README.md)。告警是人工复核候选，不是缺陷判决。
 
 ## 快速接入
 
@@ -130,13 +130,20 @@ CHECKS = [Check('example-marker', 'explicit-review-marker', 'clue', check,
 
 ### commit 与 pre-push 的阻断项、告警项
 
-[示例配置](config.example.toml) 在两个阶段都运行 whitespace、format、comment-form、template-layout、retired-symbol 和 header-implementation。前三项按现有范围检查。template-layout 拦截新增的旧式路径。推送额外执行 review-ticket、llm-review 和 secrets。采用前核对本仓排除路径、退役名与原有检查，迁移到单一配置并启用两个 Git 入口。
+[示例配置](config.example.toml) 在两个阶段都运行 whitespace、format、comment-form、template-layout、retired-symbol 和 header-implementation。前三项按现有范围检查。template-layout 拦截新增的旧式路径。推送额外执行 review-gate 和 secrets。review-gate 会在目标提交的临时快照中启动只读 pi session，由 pi 自己读取调用方、兄弟路径和仓库规则，再把结构化 review 交给 JEV 判定是否准许推送。采用前核对本仓排除路径、退役名与原有检查，迁移到单一配置并启用两个 Git 入口。
 
 - **阻断**。retired-symbol 只在 `[[retired]].path` 匹配的手写 C/C++ 文件逐行检查本次新增或改动的物理行。匹配完整标识符，跳过字符串、注释和 include 路径。显式路径独立于 `scope.exclude`，使已列入退役范围的测试接缝也能被检查。宏拼接、跨行拼写和文档迁移需要另行验收。
 - **头文件实现候选**。`header-implementation` 在 hook 中只报告与新增或修改行相交的函数定义。证据、例外和配置见[机械评审候选](#机械评审候选)。
 - **运行边界**。提交看暂存对象，推送看各目标树相对基线的净变更。工具和配置错误保持退出码 2。规则集读取本地工作区配置，Git 的 `--no-verify` 仍可绕过客户端。托管端强制合入需要独立的 required check。
 
-### Jev 判定规则
+### 本地 review gate
+
+`review-gate` 只在 `git-push` 阶段运行。它把目标提交 materialize 到临时目录，运行确定性 lint，然后按变更类型启动只读 pi session。C/C++ 变更并行检查机械规则、接口与兼容性、所有权与并发、行为与验证，纯文档变更只启动文档/机械车道并跳过 C++ lint。pi 通过 `read`、`grep`、`find`、`ls` 自己检查目标提交、调用方、兄弟路径和仓库规则，禁止 shell、编辑和写文件。结果合并后交给 JEV 做准入评分。harness 使用 `BBT_REVIEW_BASE_URL`、`BBT_REVIEW_API_KEY`、`BBT_REVIEW_MODEL`、`BBT_REVIEW_MECHANICAL_MODEL`、`BBT_REVIEW_COMPLEX_MODEL`、`BBT_REVIEW_MECHANICAL_THINKING` 和 `BBT_REVIEW_COMPLEX_THINKING`，默认模型为 `deepseek-flash`，机械车道默认 `low`，其余车道默认 `high`。
+
+review 结果必须符合 schema 1，列出已检查面、未检查面和验证缺口，并且不能包含 P0/P1 finding。只有 P2/P3 finding 时，即使 review 的 `verdict` 为 `fail` 也作为非阻断结果保留。随后由 JEV 对 review 与 lint 结果进行准入评分，只有 `status = "ok"` 且 `action = "continue"` 才放行。缺少 endpoint 或 API key、超时、格式错误、lint 错误和 JEV 非 continue 结果都会阻断推送。
+
+规则不会把 API key 写入仓库或命令行。临时 pi 配置只保存环境变量引用，生命周期随本次 gate 结束。它不生成 review ticket，也不依赖 `llm-review` 的自报证据。
+
 
 两类检查意图不同，不互相补位：静态规则（`auto`/`attested`）离线、确定、可复现，覆盖不到的报「未覆盖」；`jev` 规则先由代码找候选、抽事实，再请 [Jev](https://docs.typesafe.ai/primitives)（TypeSafe System One 决策模型）对候选给概率，结论有波动，需要联网。默认关闭，规则 ID 统一以 `jev-` 开头。
 

@@ -1,0 +1,40 @@
+# review-gate
+
+`review-gate` is the synchronous local pre-push gate. It materializes the exact target commit in a temporary directory, runs the configured deterministic lint, sends four focused prompts to read-only `pi` harnesses in parallel, merges their structured findings, and asks JEV to score the merged review output.
+
+## Inputs
+
+The rule receives the normal git-push context from the hook. The review range is the exact `base..head` calculated by the push adapter.
+
+Enable it explicitly in the consumer repository:
+
+```toml
+[push]
+rules = ["review-gate", "format", "secrets"]
+```
+
+The reviewer command is configured through environment variables.
+
+- `BBT_REVIEW_BASE_URL` is the OpenAI-compatible endpoint.
+- `BBT_REVIEW_API_KEY` is the API key. It is read by `pi` through the temporary pi configuration and is never written to the repository or command line.
+- `BBT_REVIEW_MODEL` defaults to `deepseek-flash`.
+- `BBT_REVIEW_THINKING` defaults to `medium`.
+- `BBT_REVIEW_MECHANICAL_MODEL` overrides the model for the mechanical lane. It falls back to `BBT_REVIEW_MODEL`.
+- `BBT_REVIEW_MECHANICAL_THINKING` defaults to `low`.
+- `BBT_REVIEW_COMPLEX_MODEL` overrides the model for the three reasoning lanes. It falls back to `BBT_REVIEW_MODEL`.
+- `BBT_REVIEW_COMPLEX_THINKING` defaults to `high`.
+- `BBT_REVIEW_PI_PROVIDER` defaults to `review`.
+- `BBT_REVIEW_PI` and `BBT_REVIEW_JEV` override the executable paths for testing.
+- `BBT_REVIEW_JEV_POLICY` defaults to `evaluator-default`.
+
+Each active lane runs in its own process and temporary session. C/C++ changes up to 20KB use four lanes for mechanical rules, interface and compatibility, ownership and concurrency, and behavior and verification. Larger C/C++ changes use deterministic lint for mechanical rules and three pi lanes for the reasoning-heavy checks, so a low-value mechanical model call does not become the bottleneck. Pure documentation changes use the mechanical lane with a documentation-focused prompt and skip C++ lint. Other source or configuration changes use the three reasoning lanes. The harnesses use a dedicated read-only system prompt instead of pi's default coding-agent system prompt. They run with no extensions, no skills, no project context loading, and no themes. They start in the same temporary target-commit snapshot with separate persisted temporary sessions and only the `read`, `grep`, `find`, and `ls` tools enabled. Each receives the review rules, repository rules, lint JSON, and complete diff as its initial prompt. The sessions can make multiple read-only tool rounds before returning JSON results. If any active lane fails, the gate fails closed.
+
+The review rules are maintained in [review-rules.md](review-rules.md). They are written in Chinese and organized as numbered `R-xxx` entries. Each entry records the check, evidence boundary, examples, finding shape, and source. Rule IDs are append-only so later entries can be added without changing the meaning of existing review records. The file summarizes the pub and toolkit rules, while the cited source files remain the complete rule bodies.
+
+## Pass condition
+
+The review result must be schema version 1, contain no P0 or P1 findings, and include arrays for checked surfaces, unavailable checks, and verification gaps. A `fail` verdict with only P2/P3 findings is retained as a non-blocking review result. A `fail` verdict without findings still blocks. Every finding must include a valid `R-xxx` `rule_id` that exists in [review-rules.md](review-rules.md), together with its priority, repository-relative path, positive integer line, summary, and evidence. JEV must return `status=ok` and `action=continue`. All other actions, timeouts, malformed output, missing credentials, and tool errors fail closed.
+
+## Scope
+
+The rule does not persist job state, retry runs, call GitHub, modify the worktree, create commits, or publish a ticket. A later remote control plane can own those responsibilities while reusing the review bundle and result schema.

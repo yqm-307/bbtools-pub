@@ -12,7 +12,7 @@ rules = ["T101", "T102", "T201", "T301", "T302", "T303", "T304", "T401", "T501",
 rules = ["whitespace", "format", "comment-form", "template-layout", "retired-symbol", "header-implementation"]
 
 [push]
-rules = ["whitespace", "format", "comment-form", "template-layout", "retired-symbol", "header-implementation", "review-ticket", "llm-review", "secrets"]
+rules = ["whitespace", "format", "comment-form", "template-layout", "retired-symbol", "header-implementation", "review-gate", "secrets"]
 
 # 只列本模块已经明确退役的名字。精确作用域可覆盖 scope 中的测试排除。
 [[retired]]

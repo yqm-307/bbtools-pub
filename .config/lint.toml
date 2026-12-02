@@ -10,7 +10,7 @@ rules = ["T101", "T301", "T302", "T304", "T401", "T501", "func-naming"]
 rules = ["whitespace", "format", "comment-form", "template-layout", "new-root", "third-party-layout", "header-implementation", "func-naming"]
 
 [push]
-rules = ["header-implementation", "func-naming", "review-ticket", "llm-review", "format", "secrets"]
+rules = ["header-implementation", "func-naming", "review-gate", "format", "secrets"]
 
 [layout]
 allowed_roots = ["docs", "tools", "third-party", ".config", ".github"]

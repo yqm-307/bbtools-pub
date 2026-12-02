@@ -6,7 +6,7 @@ timeout_seconds = 60
 rules = ["whitespace", "format", "comment-form", "template-layout"]
 
 [push]
-rules = ["review-ticket", "llm-review", "format", "secrets"]
+rules = ["review-gate", "format", "secrets"]
 
 [scope]
 exclude = [] # 示例：["bbt/coroutine/utils/lockfree/*"]
