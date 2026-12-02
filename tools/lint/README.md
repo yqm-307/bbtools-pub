@@ -140,7 +140,7 @@ CHECKS = [Check('example-marker', 'explicit-review-marker', 'clue', check,
 
 `review-gate` 只在 `git-push` 阶段运行。它把目标提交 materialize 到临时目录，运行确定性 lint，然后按变更类型启动只读 pi session。C/C++ 变更并行检查机械规则、接口与兼容性、所有权与并发、行为与验证，纯文档变更只启动文档/机械车道并跳过 C++ lint。pi 通过 `read`、`grep`、`find`、`ls` 自己检查目标提交、调用方、兄弟路径和仓库规则，禁止 shell、编辑和写文件。结果合并后交给 JEV 做准入评分。harness 使用 `BBT_REVIEW_BASE_URL`、`BBT_REVIEW_API_KEY`、`BBT_REVIEW_MODEL`、`BBT_REVIEW_MECHANICAL_MODEL`、`BBT_REVIEW_COMPLEX_MODEL`、`BBT_REVIEW_MECHANICAL_THINKING` 和 `BBT_REVIEW_COMPLEX_THINKING`，默认模型为 `deepseek-flash`，机械车道默认 `low`，其余车道默认 `high`。
 
-review 结果必须符合 schema 1，列出已检查面、未检查面和验证缺口，并且不能包含 P0/P1 finding。随后由 JEV 对 review 与 lint 结果进行准入评分，只有 `status = "ok"` 且 `action = "continue"` 才放行。缺少 endpoint 或 API key、超时、格式错误、lint 错误和 JEV 非 continue 结果都会阻断推送。
+review 结果必须符合 schema 1，列出已检查面、未检查面和验证缺口，并且不能包含 P0/P1 finding。只有 P2/P3 finding 时，即使 review 的 `verdict` 为 `fail` 也作为非阻断结果保留。随后由 JEV 对 review 与 lint 结果进行准入评分，只有 `status = "ok"` 且 `action = "continue"` 才放行。缺少 endpoint 或 API key、超时、格式错误、lint 错误和 JEV 非 continue 结果都会阻断推送。
 
 规则不会把 API key 写入仓库或命令行。临时 pi 配置只保存环境变量引用，生命周期随本次 gate 结束。它不生成 review ticket，也不依赖 `llm-review` 的自报证据。
 

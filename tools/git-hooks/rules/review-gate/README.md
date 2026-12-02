@@ -33,7 +33,7 @@ The review rules are maintained in [review-rules.md](review-rules.md). They are 
 
 ## Pass condition
 
-The review result must be schema version 1, have a `pass` verdict, contain no P0 or P1 findings, and include arrays for checked surfaces, unavailable checks, and verification gaps. Every finding must include a valid `R-xxx` `rule_id` that exists in [review-rules.md](review-rules.md), together with its priority, repository-relative path, line, summary, and evidence. JEV must return `status=ok` and `action=continue`. All other actions, timeouts, malformed output, missing credentials, and tool errors fail closed.
+The review result must be schema version 1, contain no P0 or P1 findings, and include arrays for checked surfaces, unavailable checks, and verification gaps. A `fail` verdict with only P2/P3 findings is retained as a non-blocking review result. A `fail` verdict without findings still blocks. Every finding must include a valid `R-xxx` `rule_id` that exists in [review-rules.md](review-rules.md), together with its priority, repository-relative path, positive integer line, summary, and evidence. JEV must return `status=ok` and `action=continue`. All other actions, timeouts, malformed output, missing credentials, and tool errors fail closed.
 
 ## Scope
 
