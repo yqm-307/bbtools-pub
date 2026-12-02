@@ -21,9 +21,16 @@ jobs:
         with:
           submodules: true
           persist-credentials: false
-      - name: "准备固定版 lizard 测试环境"
+      - name: "准备 lint 测试环境（clangd、lizard、clang-format）"
         run: |
           set -euo pipefail
+          wget --quiet --output-document "$RUNNER_TEMP/llvm.sh" https://apt.llvm.org/llvm.sh
+          # SHA-256 verified against apt.llvm.org on 2026-12-02.
+          echo "03878e08f47b66cc95bc4b544b0db3c6d9ce8d60e6cf2492ae357984330a9eae  $RUNNER_TEMP/llvm.sh" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/llvm.sh"
+          sudo "$RUNNER_TEMP/llvm.sh" 23
+          echo "/usr/lib/llvm-23/bin" >> "$GITHUB_PATH"
+          /usr/lib/llvm-23/bin/clangd --version | grep -F "clangd version 23.1."
           python3 -m venv "$RUNNER_TEMP/bbtools-pub-lint"
           "$RUNNER_TEMP/bbtools-pub-lint/bin/python" -m pip install \
             --disable-pip-version-check --quiet -r tools/complexity/requirements.txt \
