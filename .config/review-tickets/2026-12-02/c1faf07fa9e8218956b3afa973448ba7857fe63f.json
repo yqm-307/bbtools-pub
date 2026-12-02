@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-02",
+  "commit": "c1faf07fa9e8218956b3afa973448ba7857fe63f",
+  "base": "7e17a3163141a3f257d4eef6c5f59b627a8b7751",
+  "result": "pass",
+  "reviewer": "独立审查子代理（deleg_bfe6b2c8）",
+  "summary": "复核公共 lint 工具的报告分层、规则元数据扩展、报告校验和 pub 配置，未发现阻塞问题。审查建议已修复并完成 402 项 lint 工具测试、42 项 Git hook 测试和 7 项 framework 契约测试。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "审查 base..commit 的公共 lint 工具和配置，核对 T000 与候选分流、旧字段兼容性、fnmatch 排除范围和工具扩展方式。",
+      "evidence": {
+        "reviewer": "独立审查子代理（deleg_bfe6b2c8）",
+        "scope": "7e17a3163141a3f257d4eef6c5f59b627a8b7751..c1faf07fa9e8218956b3afa973448ba7857fe63f，覆盖 tools/lint、.config/lint.toml、.github/workflows/lint.yml、报告校验和相关测试"
+      }
+    }
+  ]
+}
