@@ -6,7 +6,7 @@
 
 - 中文为主，术语、API、类型和标识符保持原样；assert、异常和控制台诊断使用英文，业务 payload 不为了语言统一而翻译。
 - C++ 公开类、函数和文件职责用多行 `/** */` 块写 `@brief`，形态见 §2。
-- 哪些声明要注释、写什么不写什么（不复述、不写 Issue 编号与历史 patch、约束不能为短而删）及其正反例，见 toolkit [通用文档规范](../../third-party/bbt-agent-toolkit/standards/general/documentation.md) 与 [P7](../../third-party/bbt-agent-toolkit/standards/general/principles.md#p7)。
+- 哪些声明要注释、写什么不写什么（不复述、不写 Issue 编号与历史 patch、约束不能为短而删）及其正反例，见 toolkit [通用文档规范](../../third-party/bbt-agent-toolkit/standards/general/documentation.md) 与 [修当前事实，不堆历史补丁](../../third-party/bbt-agent-toolkit/standards/general/documentation.md#p7)。
 
 ## 2 公开头 Doxygen 排版
 

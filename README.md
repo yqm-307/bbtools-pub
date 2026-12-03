@@ -41,7 +41,7 @@
 |---|---|---|
 | **bbtools 系列仓库编码约束** | 在 bbtools 系列仓写代码，需要确定家族特有的命名、错误返回、类声明布局、协程语法糖或注释排版。 | [bbtools 家族 C++ 约定](docs/cpp/README.md)，按主题选文件。 |
 | **C++ 通用编码约束** | 决定 C++ 代码怎么写，例如 RAII、值语义、智能指针、头文件、Doxygen 或格式；不规定 bbtools 的具体取值。 | toolkit：[C++ 写法](third-party/bbt-agent-toolkit/standards/cpp/style.md)、[文档注释](third-party/bbt-agent-toolkit/standards/cpp/documentation.md)、[格式](third-party/bbt-agent-toolkit/standards/cpp/format.md)。 |
-| **通用 OOP 设计约束** | 设计或评审对象职责、状态、依赖、接口契约与生命周期；判断不依赖某种语言的语法。 | toolkit：[代码品位](third-party/bbt-agent-toolkit/standards/general/code-taste.md)、[设计专项索引](third-party/bbt-agent-toolkit/standards/general/taste/00-overview.md)、[所有权与并发](third-party/bbt-agent-toolkit/standards/general/ownership-and-concurrency.md)。 |
+| **通用 OOP 设计约束** | 设计或评审对象职责、状态、依赖、接口契约与生命周期；判断不依赖某种语言的语法。 | toolkit 的 [规范索引](third-party/bbt-agent-toolkit/standards/README.md)、[工程设计](third-party/bbt-agent-toolkit/standards/general/design.md) 和 [所有权与并发](third-party/bbt-agent-toolkit/standards/general/ownership-and-concurrency.md)。 |
 | **工程构建约束** | 核对构建基线、依赖、编译目标、测试注册或验证结果。 | 先按目标仓的构建与测试入口。bbtools 家族另见 [构建与测试约定](docs/cpp/build-and-test.md)；通用的增量构建、并发和超时做法，目前见 toolkit 的 [Engineer「构建与机器资源」](third-party/bbt-agent-toolkit/agents/engineer/AGENTS.md#构建与机器资源)，还没有独立的通用构建规范。 |
 
 在消费仓的规则入口或任务说明里，写清**何时读取、读取固定版本中的哪个文件、哪些本地约束优先**。例如：在 bbtools 仓改普通 C++ 值类型，读通用 C++ 写法和家族命名约定；如果还涉及对象职责或所有权变化，再读对应的 OOP 设计专项。非 bbtools 仓可直接固定并引用 toolkit，无需引入 pub。只挂链接不会让宿主自动加载；必需规则读不到时，暂停依赖它的步骤并报出路径。
@@ -56,13 +56,14 @@
 - 公共正文只写稳定、可复用的判断方式；过程日志、审查报告、测试输出和私有来源留在仓外证据中。
 - 入口、文件名和命令必须实际存在；改目录后同步更新本文件中的路径，并做链接存在性和环检测。
 - 规范可以精练，但删掉会改变行为判断的约束时，要在新正文或迁移说明中交代去向。
-- 遇到新的 badcase，按 toolkit [P7：用当前契约修正 badcase](third-party/bbt-agent-toolkit/standards/general/principles.md#p7) 修正唯一真源。Issue 号和阶段叙事不能代替当前契约；Review 仍须检查是否残留旧定义。
+- 遇到新的 badcase，按 toolkit [修当前事实，不堆历史补丁](third-party/bbt-agent-toolkit/standards/general/documentation.md#p7) 修正唯一真源。Issue 号和阶段叙事不能代替当前契约；Review 仍须检查是否残留旧定义。
 
 历史兼容入口 `docs/conventions.md` 已删除；不再维护第二份正文。
 
 ## 本地工程工具
 
 - [C/C++ 格式化工具](tools/format/README.md)：按目标仓格式配置检查暂存区或全仓，也可格式化改动文件；初次使用建议先用 `--check`，不改源码和暂存区。
+- [文档检查](tools/check-docs/README.md) 通过 toolkit 检查本地链接，并应用 bbtools 家族的文档命名和 README 长度约定。
 - [可组合 lint：快速接入](tools/lint/README.md#快速接入)：用一条命令只读扫描 C/C++，也能用于非 bbtools 仓库；规则与 Git hook 按需启用。
 - [复杂度打分器](tools/complexity/README.md#环境与最短使用路径)：结构扫描、语义证据评分、基线与 ignore；从 pub 运行，`--root` 指向目标仓；用于 Review 辅助，不作为门禁。首次运行先确认 Python 和 lizard 版本。
 - [本地 Git hooks](tools/git-hooks/README.md)：保留 commit/push 入口及旧配置兼容；规则与配置机制统一见 [lint](tools/lint/README.md)。

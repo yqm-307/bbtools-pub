@@ -24,7 +24,15 @@
 
 ### 调用点排版
 
-启动协程或注册事件读作 **启动前缀 + 空格 + 完整的 C++ lambda**。前缀自己的实参不拆开：`bbtco_noexcept(&ok) [state]() { … };`、`bbtco_desc("read") [fd]() { … };`、`bbtco_ev_r(fd) [state](int fd, short ev) { … };`（含协程池变体）。从 `[` 起按 lambda 而不是普通函数定义排版；无参也显式写 `()`，无参空体写 `bbtco [](){};`。真实参数、`mutable`、返回类型及捕获方式保持原意。普通 lambda 不强制补 `()`。`bbtco_ref`、`bbtco_defer` 的宏已提供捕获和参数，调用处只跟代码块。
+启动协程或注册事件读作 **启动前缀 + 空格 + 完整的 C++ lambda**。前缀自己的实参不拆开，协程池变体也按此排版。
+
+```cpp
+bbtco_noexcept(&ok) [state]() { /* … */ };
+bbtco_desc("read") [fd]() { /* … */ };
+bbtco_ev_r(fd) [state](int fd, short ev) { /* … */ };
+```
+
+从 `[` 起按 lambda 而不是普通函数定义排版；无参也显式写 `()`，无参空体写 `bbtco [](){};`。真实参数、`mutable`、返回类型及捕获方式保持原意。普通 lambda 不强制补 `()`。`bbtco_ref`、`bbtco_defer` 的宏已提供捕获和参数，调用处只跟代码块。
 
 表达式前留一个空格：`bbt_co_await Read()`、`bbt_co_fire op`、`bbt_co_return -1`；已有的括号属于操作数，写 `bbt_co_return (a + b)`。不要为了排版额外加括号。函数式或类型式写法如 `bbt_co_return_ref(value)`、`bbt_co_bind(f)`、`bbt_co_async(T)`、`bbtco_wait_for(...)`、`bbtco_sleep(ms)`、`bbtco_make_*()` 不加这一格；`bbtco_yield;`、`bbt_co_return_void;` 的分号前也不加。
 
