@@ -1,12 +1,12 @@
 # review-gate
 
-`review-gate` is the synchronous local pre-push gate. It materializes the exact target commit in a temporary directory, runs the configured deterministic lint, sends four focused prompts to read-only `pi` harnesses in parallel, merges their structured findings, and asks JEV to score the merged review output.
+The rule is the synchronous local pre-push gate. It runs lint and read-only Pi review against the exact target commit, then sends the review assessment and the implementation-side agent's responses to JEV for scoring.
 
 ## Inputs
 
 The hook supplies the push destination and target commit. For a fast-forward update of an existing branch, the gate queries `refs/heads/main` at the push destination. If that advertised commit is locally available in the candidate's history and merges cleanly with the branch's advertised old tip, the gate uses the resulting tree as the review baseline. This removes the automatic integration of already published main changes from the diff and keeps all differences introduced by the candidate, including edits to those same paths. The log records the old tip, remote main, baseline tree, and candidate SHA.
 
-When the read URL would differ from the push destination, or verification or the merge fails, the gate uses the push adapter's original range. The merge uses committed attributes from the old tip, ignoring user and system attributes; a repository-local `info/attributes` file or an external merge driver also triggers fallback. New branches, non-fast-forward updates, and non-branch refs use the original range. Lint, Pi, and JEV use the same selected diff and candidate snapshot.
+When the read URL would differ from the push destination, or verification or the merge fails, the gate uses the push adapter's original range. The merge uses committed attributes from the old tip, ignoring user and system attributes; a repository-local `info/attributes` file or an external merge driver also triggers fallback. New branches, non-fast-forward updates, and non-branch refs use the original range. The selected diff and candidate snapshot are the basis for lint, Pi review, and all subsequent assessment.
 
 Enable it explicitly in the consumer repository:
 
@@ -35,9 +35,13 @@ The review rules are maintained in [review-rules.md](review-rules.md). They are 
 
 ## Pass condition
 
-The gate runs lexical lint in `--review-evidence` mode. Preprocessor constructs and declarations beyond the scanner's coverage stay in the report as `T000` entries and `partial_files` for review and JEV. A changed C/C++ path missing from the snapshot stops the gate unless Git records it as deleted. Deletions go to review through the original diff. Lexical lint runs when the changes include C/C++ source in the target commit and stops the gate on unreadable input, lexical errors, invalid configuration, or zero scanned files.
+The gate runs lexical lint in `--review-evidence` mode. Preprocessor constructs and declarations beyond the scanner's coverage stay in the report as `T000` entries and `partial_files` for Pi review. A changed C/C++ path missing from the snapshot stops the gate unless Git records it as deleted. Deletions go to review through the original diff. Lexical lint runs when the changes include C/C++ source in the target commit and stops the gate on unreadable input, lexical errors, invalid configuration, or zero scanned files.
 
-The review result must be schema version 1, contain no P0 or P1 findings, and include arrays for checked surfaces, unavailable checks, and verification gaps. A `fail` verdict with only P2/P3 findings is retained as a non-blocking review result. A `fail` verdict without findings still blocks. Every finding must include a valid `R-xxx` `rule_id` that exists in [review-rules.md](review-rules.md), together with its priority, repository-relative path, positive integer line, summary, and evidence. JEV must return `status=ok` and `action=continue`. All other actions, timeouts, malformed output, missing credentials, and tool errors fail closed.
+The review result must be schema version 1, contain no P0 or P1 findings, and include arrays for checked surfaces, unavailable checks, and verification gaps. A `fail` verdict with only P2/P3 findings is retained as a non-blocking review result. A `fail` verdict without findings still blocks. Every finding must include a valid `R-xxx` `rule_id` that exists in [review-rules.md](review-rules.md), together with its priority, repository-relative path, positive integer line, summary, and evidence. The gate enforces these conditions before asking for feedback or a score.
+
+When suggestions remain, a separate read-only Pi session checks each one against the same snapshot from the implementer's perspective. It returns one `accept` or `reject` with a short reason per suggestion. Acceptance does not claim a fix, rejection does not rewrite the review, and neither can clear a local blocker. With no suggestions, the feedback session is skipped.
+
+JEV receives only the review verdict, coverage counts, and each suggestion's rule, priority, location, summary, and response. The complete diff, lint report, and raw evidence stay out of this request. Missing, duplicate, or invalid responses stop the gate. If all suggestions do not fit the JEV input budget, the gate stops rather than dropping suggestions. JEV must return `status=ok` and `action=continue`. All other actions, timeouts, malformed output, missing credentials, and tool errors fail closed.
 
 ## Scope
 
