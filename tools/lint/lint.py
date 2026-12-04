@@ -18,6 +18,8 @@ def main():
     parser.add_argument('--format', choices=('text', 'json', 'diagnostic'),
                         help='设计检查默认 diagnostic（带源码），普通扫描默认 text；json 供程序读取')
     parser.add_argument('--design', action='store_true', help='运行只报告的设计检查')
+    parser.add_argument('--review-evidence', action='store_true',
+                        help='为推送评审保留词法覆盖缺口，输入和词法错误仍失败')
     parser.add_argument('--lang', choices=('en', 'zh'), help='设计检查报告的语言；默认 en，中文用 zh')
     parser.add_argument('--check', action='append', default=[], help='只列指定设计检查，可重复')
     parser.add_argument('--baseline', help='设计历史检查的 Git 基准')
@@ -30,6 +32,8 @@ def main():
         parser.error('--check and --baseline require --design')
     if not args.design and args.lang:
         parser.error('--lang requires --design')
+    if args.review_evidence and (args.design or args.format != 'json'):
+        parser.error('--review-evidence requires a lexical scan with --format json')
     try:
         root = args.root.resolve(strict=True)
         if not root.is_dir():
@@ -58,6 +62,8 @@ def main():
               f'candidates={summary["candidate_findings"]}, '
               f'coverage_gaps={summary["coverage_findings"]}, '
               f'excluded={len(scan.excluded)}; no semantic pass claimed', file=sys.stderr)
+        if args.review_evidence:
+            return 2 if scan.failed_inputs or not scan.files else 0
         return 2 if scan.partial else 0
     except (OSError, ValueError) as error:
         print(f'.:1 T000 warn incomplete: {error}', file=sys.stderr)

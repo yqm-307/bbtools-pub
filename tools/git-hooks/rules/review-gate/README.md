@@ -33,6 +33,8 @@ The review rules are maintained in [review-rules.md](review-rules.md). They are 
 
 ## Pass condition
 
+The gate runs lexical lint in `--review-evidence` mode. Preprocessor constructs and declarations beyond the scanner's coverage stay in the report as `T000` entries and `partial_files` for review and JEV. A changed C/C++ path missing from the snapshot stops the gate unless Git records it as deleted. Deletions go to review through the original diff. Lexical lint runs when the changes include C/C++ source in the target commit and stops the gate on unreadable input, lexical errors, invalid configuration, or zero scanned files.
+
 The review result must be schema version 1, contain no P0 or P1 findings, and include arrays for checked surfaces, unavailable checks, and verification gaps. A `fail` verdict with only P2/P3 findings is retained as a non-blocking review result. A `fail` verdict without findings still blocks. Every finding must include a valid `R-xxx` `rule_id` that exists in [review-rules.md](review-rules.md), together with its priority, repository-relative path, positive integer line, summary, and evidence. JEV must return `status=ok` and `action=continue`. All other actions, timeouts, malformed output, missing credentials, and tool errors fail closed.
 
 ## Scope

@@ -116,9 +116,10 @@ def materialize_commit(root, commit, destination):
         raise GateError(f"cannot materialize {commit}: {exc}") from exc
 
 
-def changed_files(root, base, head):
-    output = git("diff", "--name-only", "--no-renames", base, head, cwd=root)
-    return [line for line in output.splitlines() if line]
+def file_changes(root, base, head):
+    output = git("diff", "--name-status", "-z", "--no-renames", base, head, "--", cwd=root)
+    fields = output.split("\0")[:-1]
+    return {path: status for status, path in zip(fields[::2], fields[1::2], strict=True)}
 
 
 def diff_text(root, base, head):
@@ -129,16 +130,20 @@ def digest(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def run_lint(snapshot, changed, timeout):
-    if not any(Path(path).suffix in CXX_SUFFIXES for path in changed):
+def run_lint(snapshot, changed, timeout, *, deleted=()):
+    sources = [path for path in changed if path not in deleted and Path(path).suffix in CXX_SUFFIXES]
+    if not sources:
         return {
             "summary": {"findings": 0, "candidate_findings": 0, "coverage_findings": 0},
-            "coverage": {"mode": "not_applicable", "reason": "changed files contain no C/C++ source"},
+            "coverage": {"mode": "not_applicable", "reason": "no changed C/C++ source remains in the target commit"},
             "candidate_counts": {},
             "changed_files": changed,
             "findings": [],
         }
-    command = [sys.executable, "-B", str(LINT_ENTRY), "--root", str(snapshot), "--format", "json"]
+    missing = [path for path in sources if not (snapshot / path).is_file()]
+    if missing:
+        raise GateError(f"changed C/C++ source missing from snapshot: {', '.join(missing)}")
+    command = [sys.executable, "-B", str(LINT_ENTRY), "--root", str(snapshot), "--format", "json", "--review-evidence"]
     config = snapshot / ".config" / "lint.toml"
     if config.is_file():
         command += ["--config", str(config)]
@@ -523,12 +528,14 @@ def check(context):
         if not info["code"]:
             continue
         base, head = info["base"], info["tip"]
-        changed = changed_files(root, base, head)
+        changes = file_changes(root, base, head)
+        changed = list(changes)
+        deleted = {path for path, status in changes.items() if status == "D"}
         diff = diff_text(root, base, head)
         with tempfile.TemporaryDirectory(prefix="bbt-review-snapshot-") as work:
             snapshot = Path(work) / "snapshot"
             materialize_commit(root, head, snapshot)
-            lint_report = run_lint(snapshot, changed, timeout)
+            lint_report = run_lint(snapshot, changed, timeout, deleted=deleted)
             lane_reviews = run_lane_reviews(snapshot, base, head, changed, diff, lint_report, timeout)
             review = merge_lane_reviews(lane_reviews)
         jev_result = run_jev(review, lint_report, diff, timeout)

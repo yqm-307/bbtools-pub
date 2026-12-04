@@ -92,6 +92,7 @@ class Source:
         self.exists = exists
         self.newlines = [i for i, c in enumerate(text) if c == '\n']
         self.issues = []
+        self.has_lexical_error = False
         self.classes = []
         self.directives = []
         self.code = ''
@@ -102,15 +103,16 @@ class Source:
     def line(self, offset):
         return bisect_right(self.newlines, offset) + 1
 
-    def incomplete(self, line, message):
+    def incomplete(self, line, message, *, lexical_error=False):
         self.issues.append((line, message, ''))
+        self.has_lexical_error |= lexical_error
 
     def parse(self, text):
         line = self.line
         code = LEXEMES.sub(lambda m: blank(m[0]), text)
         # Unconsumed quote/comment openers indicate malformed or unsupported lexemes.
         if re.search(r'["\x27]|/\*', code):
-            self.incomplete(1, 'incomplete: unterminated or unsupported literal/comment')
+            self.incomplete(1, 'incomplete: unterminated or unsupported literal/comment', lexical_error=True)
         for directive in re.finditer(r'^\s*#\s*(if\w*|elif|else|define)\b' + DIRECTIVE_BODY, code, re.M):
             if directive[1] == 'define' and not re.search(r'\([^)]*\)|\S+\s+\S+', directive[0].split('define', 1)[1].strip()):
                 continue
@@ -130,12 +132,12 @@ class Source:
                 stack.append((char, i))
             elif char in '})]':
                 if not stack or stack[-1][0] != dict(zip('})]', '{(['))[char]:
-                    self.incomplete(line(i), 'incomplete: unmatched delimiter')
+                    self.incomplete(line(i), 'incomplete: unmatched delimiter', lexical_error=True)
                     return
                 _, opening = stack.pop()
                 pairs[opening] = i
         if stack:
-            self.incomplete(line(stack[-1][1]), 'incomplete: unclosed delimiter')
+            self.incomplete(line(stack[-1][1]), 'incomplete: unclosed delimiter', lexical_error=True)
             return
         self.classes = []
         # ponytail: lexical declarations only; use a compiler AST if macro/template fidelity is required.
