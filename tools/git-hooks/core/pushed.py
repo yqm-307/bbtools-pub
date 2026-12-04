@@ -60,7 +60,7 @@ def plan(ctx, update):
             base = tip
     code = next((c for c in commits
                  if any(not n.startswith(TICKETS) for n in changed_paths(c))), None)
-    return {'tip': tip, 'base': base, 'code': code, 'ref': update['remote_ref']}
+    return {'tip': tip, 'base': base, 'code': code, 'ref': update['remote_ref'], 'old': update['old']}
 
 
 def candidates(ctx):

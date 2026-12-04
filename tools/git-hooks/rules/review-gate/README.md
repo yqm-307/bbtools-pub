@@ -4,7 +4,9 @@
 
 ## Inputs
 
-The rule receives the normal git-push context from the hook. The review range is the exact `base..head` calculated by the push adapter.
+The hook supplies the push destination and target commit. For a fast-forward update of an existing branch, the gate queries `refs/heads/main` at the push destination. If that advertised commit is locally available in the candidate's history and merges cleanly with the branch's advertised old tip, the gate uses the resulting tree as the review baseline. This removes the automatic integration of already published main changes from the diff and keeps all differences introduced by the candidate, including edits to those same paths. The log records the old tip, remote main, baseline tree, and candidate SHA.
+
+When the read URL would differ from the push destination, or verification or the merge fails, the gate uses the push adapter's original range. The merge uses committed attributes from the old tip, ignoring user and system attributes; a repository-local `info/attributes` file or an external merge driver also triggers fallback. New branches, non-fast-forward updates, and non-branch refs use the original range. Lint, Pi, and JEV use the same selected diff and candidate snapshot.
 
 Enable it explicitly in the consumer repository:
 
