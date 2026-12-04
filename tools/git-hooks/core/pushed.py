@@ -10,6 +10,7 @@ import sys
 from runner import HookError, RuleFail, git
 
 TICKETS = '.config/review-tickets/'
+MERGE_REVIEW_GROUPS = ('unresolved_p1', 'explained_p1', 'notes')
 OID = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 
 
@@ -71,6 +72,39 @@ def candidates(ctx):
         yield plan(ctx, update)
 
 
+def added_review_tickets(info):
+    """与推送目标原有树比较。既有票据是合并依据，不允许原地替换或移走。"""
+    previous = info['base'] if is_null(info['old']) else info['old']
+    fields = git('diff', '--name-status', '-z', '--no-renames', previous, info['tip'],
+                 '--', TICKETS.rstrip('/')).stdout.split('\0')[:-1]
+    added = []
+    for status, path in zip(fields[::2], fields[1::2], strict=True):
+        match = re.fullmatch(re.escape(TICKETS) + r'\d{4}-\d{2}-\d{2}/(' + OID.pattern + r')\.json', path)
+        if not match:
+            continue
+        if status != 'A':
+            raise RuleFail('E-TICKET-PUBLISHED', [f'{info["ref"]}: 已发布票据不能修改、移动或删除：{path}'],
+                           '保留历史清单；对新的代码提交另建票据。')
+        code = match[1]
+        if code != info['code']:
+            # 合入旧主线也会带入历史票据；它们不是本次代码的审查凭据，不追认变基前的 SHA。
+            _, record = load_ticket({**info, 'code': code})
+            if 'merge_review' not in record:
+                continue
+        added.append(code)
+    return added
+
+
+def review_ticket_targets(ctx):
+    """两条旧凭证规则检查同一范围：本次代码的票据，以及首次补交的新格式票据。"""
+    for info in candidates(ctx):
+        codes = added_review_tickets(info)
+        if info['code'] and info['code'] not in codes:
+            codes.append(info['code'])
+        for code in codes:
+            yield {**info, 'code': code}
+
+
 def ticket_path(tip, code):
     names = git('ls-tree', '-r', '--name-only', '-z', tip, '--', TICKETS.rstrip('/')).stdout.split('\0')
     return [n for n in names if re.fullmatch(re.escape(TICKETS) + r'\d{4}-\d{2}-\d{2}/' + code + r'\.json', n)]
@@ -114,6 +148,8 @@ def validate(path, ticket, info):
         problems.append('schema_version 必须是 1')
     if ticket.get('commit') != info['code']:
         problems.append(f'commit 是 {ticket.get("commit")!r}，应为被审查的代码 commit {info["code"]}（amend/rebase 后需重新审查并生成）')
+    elif not ancestor(info['code'], info['tip']):
+        problems.append('票据所指代码提交不在本次推送目标的历史中')
     date = ticket.get('date')
     try:
         datetime.date.fromisoformat(date)

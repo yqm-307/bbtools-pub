@@ -410,6 +410,46 @@ class HooksTest(unittest.TestCase):
         p = self.git('push', 'origin', 'main:topic', ok=False)
         self.assertIn('E-TICKET-MISSING', p.stderr)
 
+    def test_published_ticket_cannot_be_modified_deleted_or_tampered_with_code(self):
+        for rules in ('review-ticket', 'review-gate'):
+            with self.subTest(rules):
+                self.git('reset', '-q', '--hard', self.base)
+                self.setting(f'[push]\nrules=["{rules}"]\n')
+                code = self.candidate()
+                self.new_ticket(code)
+                tip = self.fill(code)
+                # The ticket of `code` is now published at the remote tip `tip`;
+                # every tamper case below is a later fast-forward push of its own.
+                path = self.ticket_file(code)
+                rel = str(path.relative_to(self.repo))
+                for name in ('modify', 'delete', 'modify mixed with new code'):
+                    with self.subTest(name):
+                        if name == 'delete':
+                            self.git('rm', '-q', rel)
+                        else:
+                            tampered = json.loads(path.read_text())
+                            tampered['summary'] = 'tampered after publication'
+                            path.write_text(json.dumps(tampered))
+                            self.git('add', rel)
+                        if name == 'modify mixed with new code':
+                            self.put('seed.txt', 'tampered push\n')
+                            self.git('add', 'seed.txt')
+                        self.commit(name)
+                        p = self.push_check(self.git('rev-parse', 'HEAD').stdout.strip(), old=tip)
+                        self.assertIn('E-TICKET-PUBLISHED', p.stderr, (name, rules, p.stderr))
+                        self.git('reset', '-q', '--hard', tip)
+                # control: a brand-new ticket added in its own fast-forward push is still accepted
+                if rules == 'review-ticket':
+                    self.put('seed.txt', 'second change\n')
+                    self.git('add', 'seed.txt')
+                    self.commit('second change')
+                    code2 = self.git('rev-parse', 'HEAD').stdout.strip()
+                    self.new_ticket(code2, base=code)
+                    tip2 = self.fill(code2)
+                    p = self.push_check(tip2, old=tip)
+                    self.assertEqual(p.returncode, 0, ('首次补票必须仍然放行', p.stderr))
+                self.git('reset', '-q', '--hard', self.base)
+
     def test_deleted_ref_and_new_ticket_guards(self):
         self.setting('[push]\nrules=["review-ticket"]\n')
         self.assertEqual(self.push_check('0' * 40).returncode, 0)

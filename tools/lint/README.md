@@ -130,7 +130,7 @@ CHECKS = [Check('example-marker', 'explicit-review-marker', 'clue', check,
 
 ### commit 与 pre-push 的阻断项、告警项
 
-[示例配置](config.example.toml) 在两个阶段都运行 whitespace、format、comment-form、template-layout、retired-symbol 和 header-implementation。前三项按现有范围检查。template-layout 拦截新增的旧式路径。推送额外执行 review-gate 和 secrets。review-gate 会在目标提交的临时快照中启动只读 pi session，由 pi 自己读取调用方、兄弟路径和仓库规则，再把结构化 review 交给 JEV 判定是否准许推送。采用前核对本仓排除路径、退役名与原有检查，迁移到单一配置并启用两个 Git 入口。
+[示例配置](config.example.toml) 在两个阶段都运行 whitespace、format、comment-form、template-layout、retired-symbol 和 header-implementation。前三项按现有范围检查。template-layout 拦截新增的旧式路径。推送额外执行 review-gate 和 secrets。采用前核对本仓排除路径、退役名与原有检查，迁移到单一配置并启用两个 Git 入口。
 
 - **阻断**。retired-symbol 只在 `[[retired]].path` 匹配的手写 C/C++ 文件逐行检查本次新增或改动的物理行。匹配完整标识符，跳过字符串、注释和 include 路径。显式路径独立于 `scope.exclude`，使已列入退役范围的测试接缝也能被检查。宏拼接、跨行拼写和文档迁移需要另行验收。
 - **头文件实现候选**。`header-implementation` 在 hook 中只报告与新增或修改行相交的函数定义。证据、例外和配置见[机械评审候选](#机械评审候选)。
@@ -138,11 +138,7 @@ CHECKS = [Check('example-marker', 'explicit-review-marker', 'clue', check,
 
 ### 本地 review gate
 
-`review-gate` 只在 `git-push` 阶段运行。它把目标提交 materialize 到临时目录，运行确定性 lint，然后按变更类型启动只读 pi session。C/C++ 变更并行检查机械规则、接口与兼容性、所有权与并发、行为与验证，纯文档变更只启动文档/机械车道并跳过 C++ lint。pi 通过 `read`、`grep`、`find`、`ls` 自己检查目标提交、调用方、兄弟路径和仓库规则，禁止 shell、编辑和写文件。结果合并后交给 JEV 做准入评分。harness 使用 `BBT_REVIEW_BASE_URL`、`BBT_REVIEW_API_KEY`、`BBT_REVIEW_MODEL`、`BBT_REVIEW_MECHANICAL_MODEL`、`BBT_REVIEW_COMPLEX_MODEL`、`BBT_REVIEW_MECHANICAL_THINKING` 和 `BBT_REVIEW_COMPLEX_THINKING`，默认模型为 `deepseek-flash`，机械车道默认 `low`，其余车道默认 `high`。
-
-review 结果必须符合 schema 1，列出已检查面、未检查面和验证缺口，并且不能包含 P0/P1 finding。只有 P2/P3 finding 时，即使 review 的 `verdict` 为 `fail` 也作为非阻断结果保留。随后由 JEV 对 review 与 lint 结果进行准入评分，只有 `status = "ok"` 且 `action = "continue"` 才放行。缺少 endpoint 或 API key、超时、格式错误、lint 错误和 JEV 非 continue 结果都会阻断推送。
-
-规则不会把 API key 写入仓库或命令行。临时 pi 配置只保存环境变量引用，生命周期随本次 gate 结束。它不生成 review ticket，也不依赖 `llm-review` 的自报证据。
+`review-gate` 只在 `git-push` 阶段运行：Pi 在候选快照中审查代码、给出严重等级；JEV 只给审查材料打分；本地门禁核对分数和[合并清单](rules/review-ticket/README.md#合并时看什么)。P0 必须修复，P1 按票据逐条处理，P2/P3 只记录。启用方式、评分条件与失败处理以[推送审查说明](../git-hooks/rules/review-gate/README.md)为准。
 
 
 两类检查意图不同，不互相补位：静态规则（`auto`/`attested`）离线、确定、可复现，覆盖不到的报「未覆盖」；`jev` 规则先由代码找候选、抽事实，再请 [Jev](https://docs.typesafe.ai/primitives)（TypeSafe System One 决策模型）对候选给概率，结论有波动，需要联网。默认关闭，规则 ID 统一以 `jev-` 开头。

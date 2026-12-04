@@ -1,48 +1,38 @@
-# review-gate
+# 本地推送审查（review-gate）
 
-The rule is the synchronous local pre-push gate. It runs lint and read-only Pi review against the exact target commit, then sends the review assessment and the implementation-side agent's responses to JEV for scoring.
+Pi 阅读候选代码并判断问题，JEV 按[固定中文量表](review-score.json)给审查材料打分，本地规则决定是否推送。允许推送不等于允许合并；维护者合并前看[审查票据的合并清单](../../../lint/rules/review-ticket/README.md#合并时看什么)。
 
-## Inputs
+## 审查哪份代码
 
-The hook supplies the push destination and target commit. For a fast-forward update of an existing branch, the gate queries `refs/heads/main` at the push destination. If that advertised commit is locally available in the candidate's history and merges cleanly with the branch's advertised old tip, the gate uses the resulting tree as the review baseline. This removes the automatic integration of already published main changes from the diff and keeps all differences introduced by the candidate, including edits to those same paths. The log records the old tip, remote main, baseline tree, and candidate SHA.
+以实际推送对象中最新的代码提交为准，票据从推送目标提交读取，不读工作区草稿。已有分支快进时，门禁从实际推送地址查询 `refs/heads/main`；若远端旧提交和已发布的主线都在候选历史里，且能干净地合成一棵基线树，就只审查该树到代码提交之间的改动。已发布的主线变化不重复审查，候选对相同文件的修改仍在范围内。推送地址不一致、无法核实主线、合成冲突、存在本仓 `info/attributes` 或外部合并驱动时，回到原推送范围。新分支、非快进及非分支引用也用原范围。
 
-When the read URL would differ from the push destination, or verification or the merge fails, the gate uses the push adapter's original range. The merge uses committed attributes from the old tip, ignoring user and system attributes; a repository-local `info/attributes` file or an external merge driver also triggers fallback. New branches, non-fast-forward updates, and non-branch refs use the original range. The selected diff and candidate snapshot are the basis for lint, Pi review, and all subsequent assessment.
+对候选快照执行词法检查。`T000` 和 `partial_files` 表示覆盖有限，留给审查者判断，不直接等于缺陷；不是 Git 已登记删除的 C/C++ 文件却无法读取、配置错误或应扫描却无文件时拒绝推送。
 
-Enable it explicitly in the consumer repository:
+只读审查分为机械、接口、生命周期、行为四路。C/C++ 差异超过 20,000 字符时机械部分用确定性检查，其余三路继续；纯文档只走机械路，其他配置或源码走三路。每路在独立会话里阅读同一快照、差异、检查报告和[审查规则](review-rules.md)，只有 `read`、`grep`、`find`、`ls` 可用。每个启用的车道必须列出实际检查记录；错误或空车道不能由其他车道补足。
+
+## 什么会拦推送
+
+1. 审查者负责判断问题的条件、影响和严重程度。**P0 必须先修**；任一车道返回 `fail` 却没有具体发现，立即拒绝，不由其他车道的记录抵消。
+2. **P1 必须有票据批注**。缺记录时，门禁给出只读实现方的中文建议，由作者核实并补入票据，同一问题不另抄到提交消息。`accept` 是认可待修，`reject` 是有依据地反驳，`wontfix` 是承认属实但说明本次为何保留。JEV 不决定该不该合并。P2/P3 只登记问题位置与描述，不要求批注，不送去评分；票据缺记录仍需补齐。
+3. 覆盖材料评一次，每条 P1 的审查摘要和票据批注分别评一次，不发送完整 diff、lint 或原始证据。每个候选有两项读数：`grounding`（依据是否具体）和 `response`（缺口或处理理由是否讲清）。本地取最低分作综合分：每项至少 **0.70**，每项置信度至少 **0.30**。一条不合格不能被其他高分抵消。即使 JEV 返回 `continue`，分数缺失、非法或不够也拒绝；超时、未知状态、非 `ok/continue` 同样拒绝。
+4. 覆盖样例只取每路前三条，普通限制每路一条，每条至多 240 字；验证缺口单独完整传递。超过 64 条、任一缺口含车道前缀在 Unicode 规范化后超过 240 字，或单个请求超出 48,000 字符预算时拒绝，不把截断的材料用于评分。
+
+## 启用与配置
+
+在消费仓的现有推送规则中显式加入 `review-gate`，保留该仓其他必需检查。例如：
 
 ```toml
 [push]
 rules = ["review-gate", "format", "secrets"]
 ```
 
-The reviewer command is configured through environment variables.
+| 环境变量 | 用途 |
+|---|---|
+| `BBT_REVIEW_BASE_URL`、`BBT_REVIEW_API_KEY` | 兼容 OpenAI 的只读审查端点及密钥；不把密钥写入仓库或命令行 |
+| `BBT_REVIEW_MODEL`、`BBT_REVIEW_PI_PROVIDER` | 默认模型 `deepseek-flash`、提供方 `review` |
+| `BBT_REVIEW_MECHANICAL_MODEL`、`BBT_REVIEW_MECHANICAL_THINKING` | 机械车道，模型默认沿用公共模型，思考档位默认 `low` |
+| `BBT_REVIEW_COMPLEX_MODEL`、`BBT_REVIEW_COMPLEX_THINKING` | 其他车道和批注，模型默认沿用公共模型，思考档位默认 `high` |
+| `BBT_REVIEW_PI`、`BBT_REVIEW_JEV` | 指定可执行文件，默认 `pi`、`jev` |
+| `BBT_REVIEW_JEV_POLICY` | 默认使用随本仓固定的专用量表；替换量表须保留相同的评分维度、置信度和完整输入 |
 
-- `BBT_REVIEW_BASE_URL` is the OpenAI-compatible endpoint.
-- `BBT_REVIEW_API_KEY` is the API key. It is read by `pi` through the temporary pi configuration and is never written to the repository or command line.
-- `BBT_REVIEW_MODEL` defaults to `deepseek-flash`.
-- `BBT_REVIEW_THINKING` defaults to `medium`.
-- `BBT_REVIEW_MECHANICAL_MODEL` overrides the model for the mechanical lane. It falls back to `BBT_REVIEW_MODEL`.
-- `BBT_REVIEW_MECHANICAL_THINKING` defaults to `low`.
-- `BBT_REVIEW_COMPLEX_MODEL` overrides the model for the three reasoning lanes. It falls back to `BBT_REVIEW_MODEL`.
-- `BBT_REVIEW_COMPLEX_THINKING` defaults to `high`.
-- `BBT_REVIEW_PI_PROVIDER` defaults to `review`.
-- `BBT_REVIEW_PI` and `BBT_REVIEW_JEV` override the executable paths for testing.
-- `BBT_REVIEW_JEV_POLICY` defaults to `evaluator-default`.
-
-Each active lane runs in its own process and temporary session. C/C++ changes up to 20KB use four lanes for mechanical rules, interface and compatibility, ownership and concurrency, and behavior and verification. Larger C/C++ changes use deterministic lint for mechanical rules and three pi lanes for the reasoning-heavy checks, so a low-value mechanical model call does not become the bottleneck. Pure documentation changes use the mechanical lane with a documentation-focused prompt and skip C++ lint. Other source or configuration changes use the three reasoning lanes. The harnesses use a dedicated read-only system prompt instead of pi's default coding-agent system prompt. They run with no extensions, no skills, no project context loading, and no themes. They start in the same temporary target-commit snapshot with separate persisted temporary sessions and only the `read`, `grep`, `find`, and `ls` tools enabled. Each receives the review rules, repository rules, lint JSON, and complete diff as its initial prompt. The sessions can make multiple read-only tool rounds before returning JSON results. If any active lane fails, the gate fails closed.
-
-The review rules are maintained in [review-rules.md](review-rules.md). They are written in Chinese and organized as numbered `R-xxx` entries. Each entry records the check, evidence boundary, examples, finding shape, and source. Rule IDs are append-only so later entries can be added without changing the meaning of existing review records. The file summarizes the pub and toolkit rules, while the cited source files remain the complete rule bodies.
-
-## Pass condition
-
-The gate runs lexical lint in `--review-evidence` mode. Preprocessor constructs and declarations beyond the scanner's coverage stay in the report as `T000` entries and `partial_files` for Pi review. A changed C/C++ path missing from the snapshot stops the gate unless Git records it as deleted. Deletions go to review through the original diff. Lexical lint runs when the changes include C/C++ source in the target commit and stops the gate on unreadable input, lexical errors, invalid configuration, or zero scanned files.
-
-The review result must be schema version 1, contain no P0 or P1 findings, and include arrays for checked surfaces, unavailable checks, and verification gaps. A `fail` verdict with only P2/P3 findings is retained as a non-blocking review result. A `fail` verdict without findings still blocks. Every finding must include a valid `R-xxx` `rule_id` that exists in [review-rules.md](review-rules.md), together with its priority, repository-relative path, positive integer line, summary, and evidence. The gate enforces these conditions before asking for feedback or a score.
-
-When suggestions remain, a separate read-only Pi session checks each one against the same snapshot from the implementer's perspective. It returns one `accept` or `reject` with a short reason per suggestion. Acceptance does not claim a fix, rejection does not rewrite the review, and neither can clear a local blocker. With no suggestions, the feedback session is skipped.
-
-JEV receives only the review verdict, coverage counts, and each suggestion's rule, priority, location, summary, and response. The complete diff, lint report, and raw evidence stay out of this request. Missing, duplicate, or invalid responses stop the gate. If all suggestions do not fit the JEV input budget, the gate stops rather than dropping suggestions. JEV must return `status=ok` and `action=continue`. All other actions, timeouts, malformed output, missing credentials, and tool errors fail closed.
-
-## Scope
-
-The rule does not persist job state, retry runs, call GitHub, modify the worktree, create commits, or publish a ticket. A later remote control plane can own those responsibilities while reusing the review bundle and result schema.
+门禁不替作者写票据、修改工作区、生成提交或调用 GitHub，也不会自动合并。

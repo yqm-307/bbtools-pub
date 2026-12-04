@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'git-hooks/core'))
 from runner import HookError, config, guarded, load_meta
-from pushed import TICKETS, ancestor, resolve
+from pushed import MERGE_REVIEW_GROUPS, TICKETS, ancestor, resolve
 
 
 def make():
@@ -23,7 +23,8 @@ def make():
               for rule in cfg['push']['rules'] if load_meta('push', rule)['kind'] == 'attested']
     today = datetime.date.today().isoformat()
     ticket = {'schema_version': 1, 'date': today, 'commit': tip, 'base': base, 'result': 'pending',
-              'reviewer': '', 'summary': '', 'checks': checks}
+              'reviewer': '', 'summary': '', 'checks': checks,
+              'merge_review': {group: [] for group in MERGE_REVIEW_GROUPS}}
     path = Path(TICKETS) / today / f'{tip}.json'
     if path.exists():
         raise HookError(f'{path} already exists')
