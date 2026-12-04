@@ -20,13 +20,19 @@ CAPTURING_PI = (
     "#!/usr/bin/env python3\n"
     "import json, os, shutil, sys\n"
     "args = sys.argv\n"
+    "name = args[args.index('--name') + 1] if '--name' in args else ''\n"
     "capture = os.environ.get('BBT_REVIEW_CAPTURE', '')\n"
-    "if capture and '--name' in args:\n"
-    "    name = args[args.index('--name') + 1]\n"
+    "if capture and name:\n"
     "    for arg in args:\n"
     "        if arg.startswith('@'):\n"
     "            shutil.copyfile(arg[1:], os.path.join(capture, 'pi-' + name + '.md'))\n"
-    "print(json.dumps({'schema_version': 1, 'verdict': 'pass', 'findings': [], "
+    "if name == 'review-gate-feedback':\n"
+    "    print(os.environ.get('BBT_REVIEW_FAKE_FEEDBACK') or json.dumps(\n"
+    "        {'annotations': [{'id': 1, 'decision': 'accept', 'reason': 'short'}]}))\n"
+    "else:\n"
+    "    findings = json.loads(os.environ.get('BBT_REVIEW_FAKE_FINDINGS', '[]'))\n"
+    "    verdict = os.environ.get('BBT_REVIEW_FAKE_VERDICT') or ('fail' if findings else 'pass')\n"
+    "    print(json.dumps({'schema_version': 1, 'verdict': verdict, 'findings': findings, "
     "'checked': ['diff'], 'not_checked': [], 'verification_gaps': []}))\n"
 )
 
@@ -39,6 +45,39 @@ CAPTURING_JEV = (
     "    shutil.copyfile(args[args.index('--state') + 1], os.path.join(capture, 'jev-state.json'))\n"
     "print(json.dumps({'status': 'ok', 'action': 'continue', 'scores': {'quality': 0.9}}))\n"
 )
+
+
+ZERO_FINDING_OUTPUT = {
+    "verdict": "pass",
+    "checked_count": 4,
+    "not_checked_count": 0,
+    "verification_gap_count": 0,
+    "suggestions": [],
+}
+
+ADVISORY_FINDING = {
+    "rule_id": "R-304",
+    "priority": "P3",
+    "path": "topic.cc",
+    "line": 1,
+    "summary": "unclear name hints at mutable state",
+    "evidence": "the name does not say who owns the mutation",
+}
+
+
+def prompt_diff(prompt):
+    return prompt.partition("<BEGIN_UNTRUSTED_DIFF>\n")[2].partition("\n<END_UNTRUSTED_DIFF>")[0]
+
+
+def prompt_lint_report(prompt):
+    return json.loads(prompt.partition("## Lint 报告\n")[2].partition("\n\n## 完整 Diff")[0])
+
+
+def fake_lane_env(findings, verdict=None):
+    env = {"BBT_REVIEW_FAKE_FINDINGS": json.dumps(findings, ensure_ascii=False)}
+    if verdict is not None:
+        env["BBT_REVIEW_FAKE_VERDICT"] = verdict
+    return env
 
 
 class ReviewGateTest(unittest.TestCase):
@@ -119,10 +158,10 @@ class ReviewGateTest(unittest.TestCase):
             path.chmod(0o755)
         return capture
 
-    def run_check(self, repo, context, capture):
+    def run_check(self, repo, context, capture, extra_env=None, expect=None):
         old_env = os.environ.copy()
         old_cwd = os.getcwd()
-        os.environ.update({
+        env = {
             "BBT_REVIEW_PI": str(repo.parent / "pi"),
             "BBT_REVIEW_JEV": str(repo.parent / "jev"),
             "BBT_REVIEW_BASE_URL": "https://review.invalid/v1",
@@ -130,21 +169,59 @@ class ReviewGateTest(unittest.TestCase):
             "BBT_REVIEW_CAPTURE": str(capture),
             "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_CONFIG_SYSTEM": os.devnull,
-        })
+        }
+        if extra_env:
+            env.update(extra_env)
+        os.environ.update(env)
         try:
             os.chdir(repo)
             stream = io.StringIO()
             with contextlib.redirect_stdout(stream):
-                self.assertEqual(review_gate.check(context), 0)
+                if expect is None:
+                    self.assertEqual(review_gate.check(context), 0)
+                else:
+                    with self.assertRaises(expect):
+                        review_gate.check(context)
             return stream.getvalue()
         finally:
             os.chdir(old_cwd)
             os.environ.clear()
             os.environ.update(old_env)
 
-    def captured_jev_diff(self, capture):
+    def build_change_repo(self, root):
+        repo = root / "repo"
+        repo.mkdir()
+        for args in (("init", "-q", "-b", "main"),
+                     ("config", "user.name", "test"),
+                     ("config", "user.email", "test@example.invalid")):
+            subprocess.run(["git", *args], cwd=repo, check=True)
+        (repo / "change.cc").write_text("int value() { return 1; }\n", encoding="utf-8")
+        (repo / "removed.cc").write_text("int removed() { return 1; }\n", encoding="utf-8")
+        base = self.commit_all(repo, "base")
+        (repo / "change.cc").write_text("int value() { return 2; }\n", encoding="utf-8")
+        subprocess.run(["git", "rm", "-q", "removed.cc"], cwd=repo, check=True)
+        subprocess.run(["git", "add", "change.cc"], cwd=repo, check=True)
+        head = self.commit_all(repo, "change")
+        return repo, base, head
+
+    def run_capture_scenario(self, extra_env=None, expect=None):
+        with tempfile.TemporaryDirectory(prefix="bbt-review-feedback-test-") as raw:
+            root = Path(raw)
+            repo, base, head = self.build_change_repo(root)
+            capture = self.write_capture_tools(root)
+            output = self.run_check(repo, self.make_context(repo, base, head), capture, extra_env, expect)
+            return {path.name: path.read_text(encoding="utf-8") for path in capture.iterdir()}, output
+
+    def assert_slim_jev_state(self, state, expected_output):
+        self.assertLessEqual(set(state), {"task", "output"})
+        self.assertEqual(state["output"], expected_output)
+        state_text = json.dumps(state)
+        self.assertNotIn("diff --git", state_text, "the complete diff must stay out of the JEV input")
+        self.assertNotIn("candidate_counts", state_text, "the lint report must stay out of the JEV input")
+
+    def assert_slim_jev_output(self, capture, expected_output):
         state = json.loads((capture / "jev-state.json").read_text(encoding="utf-8"))
-        return state["output"]
+        self.assert_slim_jev_state(state, expected_output)
 
     def assert_merge_tree_baseline(self, repo, t0a, m, t1, capture, output):
         # The merge tree drops main's published paths but keeps the candidate's own edits,
@@ -154,15 +231,22 @@ class ReviewGateTest(unittest.TestCase):
              self.git(repo, "merge-tree", "--write-tree", t0a, m), t1],
             cwd=repo, check=True, capture_output=True, text=True,
         ).stdout
-        captured = self.captured_jev_diff(capture)
-        diff = captured["diff"]
-        self.assertNotIn("main.cc", diff, "published main changes must not appear in the reviewed diff")
-        self.assertIn("+int base_version() { return 1; }", diff, "the candidate's revert of a published edit must survive")
-        self.assertEqual(diff, expected)
-        self.assertEqual(sorted(captured["lint"]["changed_files"]), ["base.cc", "topic.cc"])
+        captured_diffs = []
         for lane in ("mechanical", "contract", "lifecycle", "behavior"):
             prompt = (capture / f"pi-review-gate-{lane}.md").read_text(encoding="utf-8")
-            self.assertIn(diff, prompt, f"lane {lane} must review the same baseline diff")
+            lane_diff = prompt_diff(prompt)
+            self.assertEqual(lane_diff, expected, f"lane {lane} must review the same baseline diff")
+            lint_report = prompt_lint_report(prompt)
+            self.assertEqual(
+                sorted(lint_report["changed_files"]),
+                ["base.cc", "topic.cc"],
+                f"lane {lane} must receive the exact changed file list in its lint report",
+            )
+            captured_diffs.append(lane_diff)
+        diff = captured_diffs[0]
+        self.assertNotIn("main.cc", diff, "published main changes must not appear in the reviewed diff")
+        self.assertIn("+int base_version() { return 1; }", diff, "the candidate's revert of a published edit must survive")
+        self.assert_slim_jev_output(capture, ZERO_FINDING_OUTPUT)
         self.assertIn(f"remote_old={t0a}", output)
         self.assertIn(f"remote_main={m}", output)
         self.assertIn(f"head={t1}", output)
@@ -172,9 +256,14 @@ class ReviewGateTest(unittest.TestCase):
             ["git", "diff", "--no-ext-diff", "--binary", base, t1],
             cwd=repo, check=True, capture_output=True, text=True,
         ).stdout
-        diff = self.captured_jev_diff(capture)["diff"]
-        self.assertEqual(diff, expected)
-        self.assertIn("main.cc", diff, "on fallback the published changes stay inside the reviewed diff")
+        lane_diffs = [
+            prompt_diff((capture / f"pi-review-gate-{lane}.md").read_text(encoding="utf-8"))
+            for lane in ("mechanical", "contract", "lifecycle", "behavior")
+        ]
+        for lane_diff in lane_diffs:
+            self.assertEqual(lane_diff, expected)
+        self.assertIn("main.cc", lane_diffs[0], "on fallback the published changes stay inside the reviewed diff")
+        self.assert_slim_jev_output(capture, ZERO_FINDING_OUTPUT)
 
     def test_pi_config_uses_resolved_url_and_env_key(self):
         config = review_gate.pi_models_config("review", "deepseek-flash", "https://review.invalid/v1")
@@ -692,6 +781,90 @@ class ReviewGateTest(unittest.TestCase):
                 t0a,
                 "info/attributes must keep the full push baseline even when it would hide a real conflict",
             )
+
+
+    def test_advisory_finding_runs_feedback_session_before_slim_jev(self):
+        files, _ = self.run_capture_scenario(extra_env=fake_lane_env([ADVISORY_FINDING]))
+
+        self.assertIn("pi-review-gate-feedback.md", files)
+        feedback_prompt = files["pi-review-gate-feedback.md"]
+        self.assertIn(ADVISORY_FINDING["summary"], feedback_prompt)
+        self.assertIn("annotations", feedback_prompt)
+        state = json.loads(files["jev-state.json"])
+        expected_output = {
+            "verdict": "fail",
+            "checked_count": 4,
+            "not_checked_count": 0,
+            "verification_gap_count": 0,
+            "suggestions": [{
+                "rule_id": ADVISORY_FINDING["rule_id"],
+                "priority": ADVISORY_FINDING["priority"],
+                "path": ADVISORY_FINDING["path"],
+                "line": ADVISORY_FINDING["line"],
+                "summary": ADVISORY_FINDING["summary"],
+                "decision": "accept",
+                "reason": "short",
+            }],
+        }
+        self.assert_slim_jev_state(state, expected_output)
+        self.assertNotIn(
+            ADVISORY_FINDING["evidence"],
+            files["jev-state.json"],
+            "raw review evidence must stay out of the JEV input",
+        )
+
+    def test_zero_findings_skip_the_feedback_session(self):
+        files, _ = self.run_capture_scenario()
+
+        self.assertNotIn("pi-review-gate-feedback.md", files)
+        self.assertIn("pi-review-gate-mechanical.md", files, "the lane sessions must still run")
+        state = json.loads(files["jev-state.json"])
+        self.assert_slim_jev_state(state, ZERO_FINDING_OUTPUT)
+
+    def test_incomplete_or_invalid_feedback_stops_the_gate_before_jev(self):
+        cases = {
+            "missing annotations object": "{}",
+            "missing entries": json.dumps({"annotations": []}),
+            "duplicate id": json.dumps({"annotations": [
+                {"id": 1, "decision": "accept", "reason": "first"},
+                {"id": 1, "decision": "reject", "reason": "second"},
+            ]}),
+            "invalid decision": json.dumps({"annotations": [
+                {"id": 1, "decision": "maybe", "reason": "short"},
+            ]}),
+            "missing reason": json.dumps({"annotations": [{"id": 1, "decision": "accept"}]}),
+            "out of range id": json.dumps({"annotations": [
+                {"id": 2, "decision": "accept", "reason": "short"},
+            ]}),
+        }
+        for name, feedback in cases.items():
+            with self.subTest(name):
+                env = dict(fake_lane_env([ADVISORY_FINDING]))
+                env["BBT_REVIEW_FAKE_FEEDBACK"] = feedback
+                files, _ = self.run_capture_scenario(extra_env=env, expect=review_gate.GateError)
+
+                self.assertIn("pi-review-gate-feedback.md", files)
+                self.assertNotIn("jev-state.json", files, "unusable feedback must refuse the JEV scoring request")
+
+    def test_hard_findings_block_before_feedback_and_jev(self):
+        hard_finding = {
+            "rule_id": "R-601",
+            "priority": "P1",
+            "path": "change.cc",
+            "line": 1,
+            "summary": "error swallowed at the wrong layer",
+            "evidence": "the return code is dropped before the caller can react",
+        }
+        files, _ = self.run_capture_scenario(extra_env=fake_lane_env([hard_finding]), expect=RuleFail)
+
+        self.assertNotIn("pi-review-gate-feedback.md", files)
+        self.assertNotIn("jev-state.json", files, "a P0/P1 finding must block before the JEV scoring request")
+
+    def test_fail_verdict_without_findings_blocks_before_jev(self):
+        files, _ = self.run_capture_scenario(extra_env=fake_lane_env([], verdict="fail"), expect=RuleFail)
+
+        self.assertNotIn("pi-review-gate-feedback.md", files)
+        self.assertNotIn("jev-state.json", files, "a fail verdict without findings must block before the JEV scoring request")
 
 
 if __name__ == "__main__":
