@@ -26,6 +26,26 @@ python3 -I <pub>/tools/lint/rules/review-ticket/new.py --base <BASE> [--commit <
 | `reviewer`、`summary` | 非空：谁审的、结论与覆盖范围 |
 | `checks[]` | 每项 `id`、`kind`、`status`（`pass` 才算通过）、`summary`、`evidence` |
 
+### 合并时看什么
+
+`merge_review` 是该代码提交的合并清单，描述和理由用中文。PR 中有多次推送时，按对应代码提交查看票据，不另查提交消息。`result=pass` 表示推送材料符合要求，**不表示未修复的问题已经解决**。
+
+| 分组 | 内容 | 合并前如何阅读 |
+|---|---|---|
+| `unresolved_p1` | `accept`：认可、待修 | 核对是否已有后续修复；认可不是修复证据 |
+| `explained_p1` | `reject`：有依据地反驳；`wontfix`：属实但本次保留 | 区分「不成立」和「风险仍在」，由维护者判断是否接受理由 |
+| `notes` | P2/P3，不要求处理理由 | 留作后续，不参与放行评分 |
+
+三组都是数组，每条包含 `rule_id`、`priority`、`path`、`line`、`summary`；P1 另含 `decision` 和 `reason`。例如：
+
+```json
+{"unresolved_p1": [], "explained_p1": [{"rule_id":"R-104","priority":"P1","path":"src/Writer.cc","line":42,"summary":"写入后重试会产生重复记录","decision":"wontfix","reason":"旧格式没有请求号，当前无法安全去重；本次保留重复记录风险，请合并时确认。"}], "notes": []}
+```
+
+只认可推送对象中与代码提交匹配的票据。缺条目时，`review-gate` 列出待补项；核实后追加到正确分组，再单独提交票据。未发布的草稿可以改，目标分支上已经发布的票据不能覆盖、移动或删除。后续修复随新的代码提交另建票据，保留原清单供合并时对照。
+
+`review-gate` 按票据逐条给 P1 评分：即便本轮复查没再次报出同一问题，也不能免评。若只推送首次补交的票据，检查票据和其中的 P1，不重复审查代码。旧票据没有发现时不要求补空分组；只启用旧的 `review-ticket`/`llm-review` 规则不会自动运行 JEV。
+
 ### 规则
 
 - `review-ticket`（auto）：核对上表字段、`commit` 与代码 commit 一致、`base` 是严格祖先；任何非 `pass` 的检查项都会列在错误里。

@@ -2,14 +2,12 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'git-hooks/core'))
 from runner import guarded, rule_input, RuleFail
-from pushed import candidates, load_ticket, nonempty
+from pushed import load_ticket, nonempty, review_ticket_targets
 
 
 def check():
     ctx = rule_input()
-    for info in candidates(ctx):
-        if not info['code']:
-            continue
+    for info in review_ticket_targets(ctx):
         path, ticket = load_ticket(info)
         checks = [c for c in ticket.get('checks') or [] if isinstance(c, dict) and c.get('id') == 'llm-review']
         if not checks:
