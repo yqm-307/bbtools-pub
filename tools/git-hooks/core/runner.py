@@ -304,7 +304,8 @@ def entry(stage):
         if mandatory:
             raise HookError(f'mandatory rules cannot be skipped: {", ".join(mandatory)}')
     context = snapshot(cfg) if stage == 'commit' else {
-        'config': cfg, 'updates': push_updates(sys.stdin.read()), 'remote': args.remote}
+        'config': cfg, 'updates': push_updates(sys.stdin.read()),
+        'remote': args.remote, 'remote_url': args.url}
     return execute(stage, cfg, skipped, context)
 
 

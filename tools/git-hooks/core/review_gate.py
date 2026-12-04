@@ -65,14 +65,14 @@ class GateError(Exception):
     pass
 
 
-def run(command, *, cwd=None, env=None, input_text=None, timeout=60):
+def run(command, *, cwd=None, env=None, input_text=None, timeout=60, text=True):
     try:
         return subprocess.run(
             command,
             cwd=cwd,
             env=env,
             input=input_text,
-            text=True,
+            text=text,
             capture_output=True,
             timeout=timeout,
             check=False,
@@ -82,7 +82,7 @@ def run(command, *, cwd=None, env=None, input_text=None, timeout=60):
 
 
 def git(*args, cwd=None, timeout=60):
-    result = run(["git", *args], cwd=cwd, timeout=timeout)
+    result = run(["git", "--no-replace-objects", *args], cwd=cwd, timeout=timeout)
     if result.returncode:
         raise GateError(result.stderr.strip() or f"git {' '.join(args)} failed")
     return result.stdout
@@ -98,7 +98,7 @@ def read_tree_file(root, relative_path):
 def materialize_commit(root, commit, destination):
     try:
         archive = subprocess.run(
-            ["git", "archive", "--format=tar", commit],
+            ["git", "--no-replace-objects", "archive", "--format=tar", commit],
             cwd=root,
             capture_output=True,
             timeout=60,
@@ -114,6 +114,62 @@ def materialize_commit(root, commit, destination):
             bundle.extractall(destination)
     except (OSError, tarfile.TarError) as exc:
         raise GateError(f"cannot materialize {commit}: {exc}") from exc
+
+
+def review_base(root, info, remote_url, timeout):
+    base, head = info["base"], info["tip"]
+    if not remote_url or not info["ref"].startswith("refs/heads/") or info["old"] != base:
+        return base
+
+    try:
+        # Compare the URL byte-for-byte, including exactly one Git output delimiter.
+        resolved = run(["git", "ls-remote", "--get-url", "--", remote_url],
+                       cwd=root, timeout=timeout, text=False)
+        if resolved.returncode or resolved.stdout != os.fsencode(remote_url) + b"\n":
+            return base
+        advertised = run(
+            ["git", "ls-remote", "--exit-code", "--refs", "--", remote_url, "refs/heads/main"],
+            cwd=root, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, timeout=min(timeout, 10),
+        )
+        main, sep, ref = advertised.stdout.strip().partition("\t")
+        if advertised.returncode or not sep or ref != "refs/heads/main" or len(main) != len(head):
+            return base
+        if not re.fullmatch(r"[0-9a-f]+", main) or main == base:
+            return base
+        # Both refs must be ancestors in the same graph used to build the review snapshot.
+        if git("merge-base", "--independent", base, main, head, cwd=root, timeout=timeout).strip() != head:
+            return base
+
+        # Use committed attributes only. info/attributes cannot be disabled by --attr-source.
+        attributes = Path(git("rev-parse", "--path-format=absolute", "--git-path", "info/attributes",
+                              cwd=root, timeout=timeout).rstrip("\n"))
+        try:
+            attributes.lstat()
+        except FileNotFoundError:
+            pass
+        else:
+            return base
+
+        # A configured merge driver can run arbitrary commands or hide a conflict.
+        drivers = run(["git", "config", "--name-only", "--get-regexp", r"^merge\..*\.driver$"],
+                      cwd=root, timeout=timeout)
+        if drivers.returncode != 1 or drivers.stderr:
+            return base
+        merged = run(
+            ["git", "--no-replace-objects", f"--attr-source={base}", "-c", f"core.attributesFile={os.devnull}",
+             "merge-tree", "--write-tree", base, main],
+            cwd=root, env={**os.environ, "GIT_ATTR_NOSYSTEM": "1"}, timeout=timeout,
+        )
+        if merged.returncode:
+            return base
+        tree = merged.stdout.split("\n", 1)[0]
+        if len(tree) != len(head) or not re.fullmatch(r"[0-9a-f]+", tree):
+            return base
+    except (GateError, OSError, UnicodeError):
+        return base
+
+    print(f"NOTE review-gate {info['ref']} remote_old={base} remote_main={main} base_tree={tree} head={head}")
+    return tree
 
 
 def file_changes(root, base, head):
@@ -527,7 +583,8 @@ def check(context):
     for info in candidates(context):
         if not info["code"]:
             continue
-        base, head = info["base"], info["tip"]
+        head = info["tip"]
+        base = review_base(root, info, context.get("remote_url"), timeout)
         changes = file_changes(root, base, head)
         changed = list(changes)
         deleted = {path for path, status in changes.items() if status == "D"}

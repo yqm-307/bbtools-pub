@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -14,6 +16,30 @@ sys.path.insert(0, str(CORE))
 import review_gate
 from runner import RuleFail
 
+CAPTURING_PI = (
+    "#!/usr/bin/env python3\n"
+    "import json, os, shutil, sys\n"
+    "args = sys.argv\n"
+    "capture = os.environ.get('BBT_REVIEW_CAPTURE', '')\n"
+    "if capture and '--name' in args:\n"
+    "    name = args[args.index('--name') + 1]\n"
+    "    for arg in args:\n"
+    "        if arg.startswith('@'):\n"
+    "            shutil.copyfile(arg[1:], os.path.join(capture, 'pi-' + name + '.md'))\n"
+    "print(json.dumps({'schema_version': 1, 'verdict': 'pass', 'findings': [], "
+    "'checked': ['diff'], 'not_checked': [], 'verification_gaps': []}))\n"
+)
+
+CAPTURING_JEV = (
+    "#!/usr/bin/env python3\n"
+    "import json, os, shutil, sys\n"
+    "args = sys.argv\n"
+    "capture = os.environ.get('BBT_REVIEW_CAPTURE', '')\n"
+    "if capture and '--state' in args:\n"
+    "    shutil.copyfile(args[args.index('--state') + 1], os.path.join(capture, 'jev-state.json'))\n"
+    "print(json.dumps({'status': 'ok', 'action': 'continue', 'scores': {'quality': 0.9}}))\n"
+)
+
 
 class ReviewGateTest(unittest.TestCase):
     def write_executable(self, path, payload):
@@ -27,7 +53,7 @@ class ReviewGateTest(unittest.TestCase):
     def git(self, repo, *args):
         return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
 
-    def make_context(self, repo, base, head):
+    def make_context(self, repo, base, head, remote_url=None):
         return {
             "config": {"timeout_seconds": 30},
             "updates": [{
@@ -37,7 +63,118 @@ class ReviewGateTest(unittest.TestCase):
                 "old": base,
             }],
             "remote": "origin",
+            "remote_url": remote_url,
         }
+
+    def init_pair(self, root):
+        remote = root / "remote.git"
+        repo = root / "repo"
+        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        repo.mkdir()
+        for args in (("init", "-q", "-b", "main"),
+                     ("config", "user.name", "test"),
+                     ("config", "user.email", "test@example.invalid")):
+            subprocess.run(["git", *args], cwd=repo, check=True)
+        return repo, remote
+
+    def commit_all(self, repo, message):
+        subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+        subprocess.run(["git", "commit", "-qm", message], cwd=repo, check=True)
+        return self.git(repo, "rev-parse", "HEAD")
+
+    def publish_base(self, repo, remote, content):
+        (repo / "base.cc").write_text(content, encoding="utf-8")
+        c0 = self.commit_all(repo, "base")
+        subprocess.run(["git", "push", "-q", str(remote), "main"], cwd=repo, check=True)
+        return c0
+
+    def start_topic(self, repo):
+        subprocess.run(["git", "checkout", "-qb", "topic"], cwd=repo, check=True)
+        (repo / "topic.cc").write_text("int topic_version() { return 1; }\n", encoding="utf-8")
+        return self.commit_all(repo, "topic start")
+
+    def publish_main(self, repo, remote, extra=None):
+        subprocess.run(["git", "checkout", "-q", "main"], cwd=repo, check=True)
+        (repo / "main.cc").write_text("int published() { return 1; }\n", encoding="utf-8")
+        if extra:
+            for path, content in extra.items():
+                (repo / path).write_text(content, encoding="utf-8")
+        m = self.commit_all(repo, "publish main")
+        subprocess.run(["git", "push", "-q", str(remote), "main"], cwd=repo, check=True)
+        subprocess.run(["git", "checkout", "-q", "topic"], cwd=repo, check=True)
+        return m
+
+    def merged_candidate(self, repo):
+        subprocess.run(["git", "merge", "-q", "--no-edit", "main"], cwd=repo, check=True)
+        (repo / "topic.cc").write_text("int topic_version() { return 2; }\n", encoding="utf-8")
+        (repo / "base.cc").write_text("int base_version() { return 1; }\n", encoding="utf-8")
+        return self.commit_all(repo, "candidate work")
+
+    def write_capture_tools(self, root):
+        capture = root / "capture"
+        capture.mkdir()
+        for name, body in (("pi", CAPTURING_PI), ("jev", CAPTURING_JEV)):
+            path = root / name
+            path.write_text(body, encoding="utf-8")
+            path.chmod(0o755)
+        return capture
+
+    def run_check(self, repo, context, capture):
+        old_env = os.environ.copy()
+        old_cwd = os.getcwd()
+        os.environ.update({
+            "BBT_REVIEW_PI": str(repo.parent / "pi"),
+            "BBT_REVIEW_JEV": str(repo.parent / "jev"),
+            "BBT_REVIEW_BASE_URL": "https://review.invalid/v1",
+            "BBT_REVIEW_API_KEY": "test-key",
+            "BBT_REVIEW_CAPTURE": str(capture),
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_SYSTEM": os.devnull,
+        })
+        try:
+            os.chdir(repo)
+            stream = io.StringIO()
+            with contextlib.redirect_stdout(stream):
+                self.assertEqual(review_gate.check(context), 0)
+            return stream.getvalue()
+        finally:
+            os.chdir(old_cwd)
+            os.environ.clear()
+            os.environ.update(old_env)
+
+    def captured_jev_diff(self, capture):
+        state = json.loads((capture / "jev-state.json").read_text(encoding="utf-8"))
+        return state["output"]
+
+    def assert_merge_tree_baseline(self, repo, t0a, m, t1, capture, output):
+        # The merge tree drops main's published paths but keeps the candidate's own edits,
+        # including edits reverting those same published paths.
+        expected = subprocess.run(
+            ["git", "diff", "--no-ext-diff", "--binary",
+             self.git(repo, "merge-tree", "--write-tree", t0a, m), t1],
+            cwd=repo, check=True, capture_output=True, text=True,
+        ).stdout
+        captured = self.captured_jev_diff(capture)
+        diff = captured["diff"]
+        self.assertNotIn("main.cc", diff, "published main changes must not appear in the reviewed diff")
+        self.assertIn("+int base_version() { return 1; }", diff, "the candidate's revert of a published edit must survive")
+        self.assertEqual(diff, expected)
+        self.assertEqual(sorted(captured["lint"]["changed_files"]), ["base.cc", "topic.cc"])
+        for lane in ("mechanical", "contract", "lifecycle", "behavior"):
+            prompt = (capture / f"pi-review-gate-{lane}.md").read_text(encoding="utf-8")
+            self.assertIn(diff, prompt, f"lane {lane} must review the same baseline diff")
+        self.assertIn(f"remote_old={t0a}", output)
+        self.assertIn(f"remote_main={m}", output)
+        self.assertIn(f"head={t1}", output)
+
+    def assert_plain_baseline(self, repo, base, t1, capture):
+        expected = subprocess.run(
+            ["git", "diff", "--no-ext-diff", "--binary", base, t1],
+            cwd=repo, check=True, capture_output=True, text=True,
+        ).stdout
+        diff = self.captured_jev_diff(capture)["diff"]
+        self.assertEqual(diff, expected)
+        self.assertIn("main.cc", diff, "on fallback the published changes stay inside the reviewed diff")
 
     def test_pi_config_uses_resolved_url_and_env_key(self):
         config = review_gate.pi_models_config("review", "deepseek-flash", "https://review.invalid/v1")
@@ -388,6 +525,173 @@ class ReviewGateTest(unittest.TestCase):
                 os.chdir(old_cwd)
                 os.environ.clear()
                 os.environ.update(old_env)
+    def test_shared_baseline_excludes_published_main_but_keeps_candidate_edits(self):
+        with tempfile.TemporaryDirectory(prefix="bbt-review-base-test-") as raw:
+            root = Path(raw)
+            repo, remote = self.init_pair(root)
+            c0 = self.publish_base(repo, remote, "int base_version() { return 1; }\n")
+            t0a = self.start_topic(repo)
+            m = self.publish_main(repo, remote, extra={"base.cc": "int base_version() { return 2; }\n"})
+            t1 = self.merged_candidate(repo)
+            capture = self.write_capture_tools(root)
+
+            output = self.run_check(repo, self.make_context(repo, t0a, t1, str(remote)), capture)
+
+            self.assert_merge_tree_baseline(repo, t0a, m, t1, capture, output)
+
+    def test_shared_baseline_ignores_stale_local_main(self):
+        with tempfile.TemporaryDirectory(prefix="bbt-review-base-test-") as raw:
+            root = Path(raw)
+            repo, remote = self.init_pair(root)
+            c0 = self.publish_base(repo, remote, "int base_version() { return 1; }\n")
+            t0a = self.start_topic(repo)
+            m = self.publish_main(repo, remote, extra={"base.cc": "int base_version() { return 2; }\n"})
+            t1 = self.merged_candidate(repo)
+            # Rewinding local main must not matter: the baseline comes from the push URL.
+            subprocess.run(["git", "update-ref", "refs/heads/main", c0], cwd=repo, check=True)
+            self.assertNotEqual(self.git(repo, "rev-parse", "main"), m)
+            capture = self.write_capture_tools(root)
+
+            output = self.run_check(repo, self.make_context(repo, t0a, t1, str(remote)), capture)
+
+            self.assert_merge_tree_baseline(repo, t0a, m, t1, capture, output)
+
+    def test_non_fast_forward_push_uses_full_baseline(self):
+        with tempfile.TemporaryDirectory(prefix="bbt-review-base-test-") as raw:
+            root = Path(raw)
+            repo, remote = self.init_pair(root)
+            c0 = self.publish_base(repo, remote, "int base_version() { return 1; }\n")
+            t0a = self.start_topic(repo)
+            m = self.publish_main(repo, remote, extra={"base.cc": "int base_version() { return 2; }\n"})
+            self.merged_candidate(repo)
+            # Rewriting topic as a sibling of t0a turns the push non-fast-forward; the reviewed
+            # range starts at the merge base and must keep every published change inside it.
+            subprocess.run(["git", "checkout", "-q", "--detach", c0], cwd=repo, check=True)
+            (repo / "main.cc").write_text("int published() { return 1; }\n", encoding="utf-8")
+            (repo / "topic.cc").write_text("int topic_version() { return 2; }\n", encoding="utf-8")
+            t1 = self.commit_all(repo, "rewritten candidate")
+            self.assertNotEqual(
+                subprocess.run(["git", "merge-base", "--is-ancestor", t0a, t1], cwd=repo).returncode, 0,
+                "test setup must produce a non-fast-forward push",
+            )
+            self.assertEqual(self.git(repo, "merge-base", t0a, t1), c0)
+            capture = self.write_capture_tools(root)
+
+            self.run_check(repo, self.make_context(repo, t0a, t1, str(remote)), capture)
+
+            self.assert_plain_baseline(repo, c0, t1, capture)
+
+    def test_conflicting_main_merge_uses_full_baseline(self):
+        with tempfile.TemporaryDirectory(prefix="bbt-review-base-test-") as raw:
+            root = Path(raw)
+            repo, remote = self.init_pair(root)
+            self.publish_base(repo, remote, "int base_version() { return 1; }\n")
+            subprocess.run(["git", "checkout", "-qb", "topic"], cwd=repo, check=True)
+            (repo / "conflict.cc").write_text("int conflict() { return 1; }\n", encoding="utf-8")
+            t0a = self.commit_all(repo, "topic start")
+            m = self.publish_main(repo, remote, extra={"conflict.cc": "int conflict() { return 2; }\n"})
+            # Both sides moved conflict.cc since their merge base, so merge-tree cannot verify cleanly.
+            conflicted = subprocess.run(
+                ["git", "merge-tree", "--write-tree", t0a, m], cwd=repo, capture_output=True, text=True,
+            )
+            self.assertNotEqual(conflicted.returncode, 0, "test setup must produce a conflicting merge tree")
+            subprocess.run(["git", "merge", "-q", "--no-edit", "-X", "theirs", "main"], cwd=repo, check=True)
+            (repo / "topic.cc").write_text("int topic_version() { return 1; }\n", encoding="utf-8")
+            t1 = self.commit_all(repo, "candidate work")
+            capture = self.write_capture_tools(root)
+
+            self.run_check(repo, self.make_context(repo, t0a, t1, str(remote)), capture)
+
+            self.assert_plain_baseline(repo, t0a, t1, capture)
+
+    def test_review_base_falls_back_when_remote_main_is_unverifiable(self):
+        with tempfile.TemporaryDirectory(prefix="bbt-review-base-test-") as raw:
+            root = Path(raw)
+            repo, remote = self.init_pair(root)
+            self.publish_base(repo, remote, "int base_version() { return 1; }\n")
+            t0a = self.start_topic(repo)
+            m = self.publish_main(repo, remote, extra={"base.cc": "int base_version() { return 2; }\n"})
+            t1 = self.merged_candidate(repo)
+            merge_tree = self.git(repo, "merge-tree", "--write-tree", t0a, m)
+
+            def info(tip, base=None, ref="refs/heads/topic"):
+                return {"tip": tip, "base": base or t0a, "old": base or t0a, "ref": ref}
+
+            # Positive control: the same topology does take the merge tree when verifiable.
+            self.assertEqual(review_gate.review_base(repo, info(t1), str(remote), 30), merge_tree)
+            empty = root / "empty.git"
+            subprocess.run(["git", "init", "-q", "--bare", str(empty)], check=True)
+            subprocess.run(["git", "checkout", "-qb", "unmerged", t0a], cwd=repo, check=True)
+            (repo / "extra.cc").write_text("int extra() { return 1; }\n", encoding="utf-8")
+            tip_without_main = self.commit_all(repo, "no main merge")
+            cases = (
+                ("missing push URL", info(t1), None),
+                ("non-branch ref", info(t1, ref="refs/tags/v1"), str(remote)),
+                ("remote without main", info(t1), str(empty)),
+                ("main not in candidate ancestry", info(tip_without_main), str(remote)),
+            )
+            for name, candidate_info, url in cases:
+                with self.subTest(name):
+                    self.assertEqual(
+                        review_gate.review_base(repo, candidate_info, url, 30), t0a,
+                        "unverifiable remote main must keep the full push baseline",
+                    )
+
+            with self.subTest("undecodable git output"):
+                original_run = review_gate.run
+
+                def decode_failing_run(command, **kwargs):
+                    if "ls-remote" in command:
+                        raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+                    return original_run(command, **kwargs)
+
+                review_gate.run = decode_failing_run
+                try:
+                    self.assertEqual(
+                        review_gate.review_base(repo, info(t1), str(remote), 30), t0a,
+                        "undecodable git output must keep the full push baseline",
+                    )
+                finally:
+                    review_gate.run = original_run
+
+            with self.subTest("push URL rewritten by url.insteadOf"):
+                rewritten = str(root / "rewritten.git")
+                self.git(repo, "config", f"url.{rewritten}.insteadof", str(remote))
+                self.assertEqual(self.git(repo, "ls-remote", "--get-url", "--", str(remote)), rewritten)
+                self.assertEqual(
+                    review_gate.review_base(repo, info(t1), str(remote), 30), t0a,
+                    "a rewritten push URL must keep the full push baseline",
+                )
+
+    def test_review_base_falls_back_when_info_attributes_hides_conflicts(self):
+        with tempfile.TemporaryDirectory(prefix="bbt-review-base-test-") as raw:
+            root = Path(raw)
+            repo, remote = self.init_pair(root)
+            self.publish_base(repo, remote, "int base_version() { return 1; }\n")
+            subprocess.run(["git", "checkout", "-qb", "topic"], cwd=repo, check=True)
+            (repo / "conflict.cc").write_text("int conflict() { return 1; }\n", encoding="utf-8")
+            t0a = self.commit_all(repo, "topic start")
+            m = self.publish_main(repo, remote, extra={"conflict.cc": "int conflict() { return 2; }\n"})
+            # Both sides moved conflict.cc since their merge base, so merge-tree cannot verify cleanly.
+            plain = subprocess.run(
+                ["git", "merge-tree", "--write-tree", t0a, m], cwd=repo, capture_output=True, text=True,
+            )
+            self.assertNotEqual(plain.returncode, 0, "test setup must produce a conflicting merge tree")
+            subprocess.run(["git", "merge", "-q", "--no-edit", "-X", "theirs", "main"], cwd=repo, check=True)
+            t1 = self.git(repo, "rev-parse", "HEAD")
+            # The union driver silently concatenates both sides, so merge-tree now reports success.
+            (repo / ".git" / "info" / "attributes").write_text("conflict.cc merge=union\n", encoding="utf-8")
+            hidden = subprocess.run(
+                ["git", "merge-tree", "--write-tree", t0a, m], cwd=repo, capture_output=True, text=True,
+            )
+            self.assertEqual(hidden.returncode, 0, "test setup must let the union driver hide the conflict")
+            self.assertEqual(
+                review_gate.review_base(
+                    repo, {"tip": t1, "base": t0a, "old": t0a, "ref": "refs/heads/topic"}, str(remote), 30,
+                ),
+                t0a,
+                "info/attributes must keep the full push baseline even when it would hide a real conflict",
+            )
 
 
 if __name__ == "__main__":
