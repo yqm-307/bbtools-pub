@@ -198,6 +198,72 @@ class ReviewGateTest(unittest.TestCase):
         self.assertEqual(report["coverage"]["mode"], "not_applicable")
         self.assertEqual(report["findings"], [])
 
+    def write_guarded_snapshot(self, root):
+        (root / "guard.hpp").write_text("#if defined(FEATURE)\nint enabled;\n#endif\n", encoding="utf-8")
+        (root / "weird.hpp").write_text("struct Weird { int x : 3; };\n", encoding="utf-8")
+
+    def test_gate_lint_report_keeps_preprocessor_t000_evidence(self):
+        with tempfile.TemporaryDirectory(prefix="bbt-review-lint-inputs-") as raw:
+            root = Path(raw)
+            self.write_guarded_snapshot(root)
+            report = review_gate.run_lint(root, ["guard.hpp", "weird.hpp"], 30)
+
+        self.assertEqual(report["coverage"]["mode"], "lexical_candidates_not_semantic_validation")
+        self.assertEqual(report["coverage"]["partial_files"], ["guard.hpp", "weird.hpp"])
+        coverage = {finding["file"]: finding["message"] for finding in report["findings"] if finding["rule"] == "T000"}
+        self.assertIn("preprocessor", coverage["guard.hpp"])
+        self.assertIn("unclassified member", coverage["weird.hpp"])
+
+    def test_plain_lint_still_fails_incomplete_coverage(self):
+        with tempfile.TemporaryDirectory(prefix="bbt-review-lint-inputs-") as raw:
+            root = Path(raw)
+            self.write_guarded_snapshot(root)
+            command = [sys.executable, "-B", str(review_gate.LINT_ENTRY), "--root", str(root), "--format", "json"]
+            plain = subprocess.run(command, capture_output=True, text=True, timeout=30)
+            evidence = subprocess.run([*command, "--review-evidence"], capture_output=True, text=True, timeout=30)
+
+        self.assertEqual(plain.returncode, 2)
+        self.assertEqual(evidence.returncode, 0)
+        self.assertEqual(json.loads(plain.stdout), json.loads(evidence.stdout))
+
+    def test_gate_lint_rejects_failed_scan_inputs(self):
+        with tempfile.TemporaryDirectory(prefix="bbt-review-lint-inputs-") as raw:
+            root = Path(raw)
+            (root / "good.cc").write_text("int good;\n", encoding="utf-8")
+            with self.assertRaises(review_gate.GateError):
+                review_gate.run_lint(root, ["missing.cc", "good.cc"], 30)
+            invalid = root / "bad.cc"
+            for data in (b"\xff\xfe\n", b"int broken() {\n"):
+                with self.subTest(data=data):
+                    invalid.write_bytes(data)
+                    with self.assertRaises(review_gate.GateError):
+                        review_gate.run_lint(root, ["bad.cc"], 30)
+            invalid.unlink()
+            invalid.symlink_to(root / "good.cc")
+            with self.assertRaises(review_gate.GateError):
+                review_gate.run_lint(root, ["bad.cc"], 30)
+            invalid.unlink()
+            (root / ".config").mkdir()
+            (root / ".config/lint.toml").write_text("scan = [\n", encoding="utf-8")
+            with self.assertRaises(review_gate.GateError):
+                review_gate.run_lint(root, ["good.cc"], 30)
+
+    def test_gate_lint_missing_rejects_only_non_deleted_cpp(self):
+        with tempfile.TemporaryDirectory(prefix="bbt-review-lint-inputs-") as raw:
+            root = Path(raw)
+            (root / "good.cc").write_text("int good;\n", encoding="utf-8")
+            report = review_gate.run_lint(root, ["good.cc", "removed.cc"], 30, deleted=["removed.cc"])
+
+        self.assertEqual(report["coverage"]["mode"], "lexical_candidates_not_semantic_validation")
+        self.assertEqual(report["changed_files"], ["good.cc", "removed.cc"])
+        with tempfile.TemporaryDirectory(prefix="bbt-review-lint-inputs-") as raw:
+            root = Path(raw)
+            (root / "good.cc").write_text("int good;\n", encoding="utf-8")
+            with self.assertRaises(review_gate.GateError):
+                review_gate.run_lint(root, ["good.cc", "removed.cc"], 30)
+            with self.assertRaises(review_gate.GateError):
+                review_gate.run_lint(root, ["good.cc", "removed.cc"], 30, deleted=())
+
     def test_review_lanes_run_with_separate_profiles(self):
         calls = []
         original = review_gate.invoke_review_agent
@@ -242,10 +308,12 @@ class ReviewGateTest(unittest.TestCase):
                          ("config", "user.email", "test@example.invalid")):
                 subprocess.run(["git", *args], cwd=repo, check=True)
             (repo / "change.cc").write_text("int value() { return 1; }\n")
+            (repo / "removed.cc").write_text("int removed() { return 1; }\n")
             subprocess.run(["git", "add", "."], cwd=repo, check=True)
             subprocess.run(["git", "commit", "-qm", "base"], cwd=repo, check=True)
             base = self.git(repo, "rev-parse", "HEAD")
             (repo / "change.cc").write_text("int value() { return 2; }\n")
+            subprocess.run(["git", "rm", "-q", "removed.cc"], cwd=repo, check=True)
             subprocess.run(["git", "add", "change.cc"], cwd=repo, check=True)
             subprocess.run(["git", "commit", "-qm", "change"], cwd=repo, check=True)
             head = self.git(repo, "rev-parse", "HEAD")

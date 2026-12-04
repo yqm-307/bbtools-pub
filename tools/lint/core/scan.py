@@ -10,6 +10,7 @@ class Scan:
     def __init__(self, root, config, rules):
         self.root, self.config = root, config
         self.rows, self.partial, self.excluded = [], set(), []
+        self.failed_inputs = set()
         self.files, self.suppressed = 0, Counter()
         self.checks = []
         self.report_classes = {}
@@ -40,6 +41,8 @@ class Scan:
     def text(self, path, text, exists):
         self.files += 1
         source = Source(path, text, exists)
+        if source.has_lexical_error:
+            self.failed_inputs.add(path)
         for rule, check, options in self.checks:
             if rule != 'T000' and not source.valid:
                 continue
@@ -54,11 +57,13 @@ class Scan:
         if not self.included(path):
             return
         if file.is_symlink():
+            self.failed_inputs.add(path)
             self.emit(path, 1, 'T000', 'incomplete: symlink source not followed')
             return
         try:
             text = file.read_text(encoding='utf-8')
         except (OSError, UnicodeError) as error:
+            self.failed_inputs.add(path)
             self.emit(path, 1, 'T000', f'incomplete: {error}')
             return
         self.text(path, text, lambda p: (self.root / p).is_file())
