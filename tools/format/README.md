@@ -22,3 +22,5 @@ python3 third-party/bbtools-pub/tools/format/format-cpp.py --check --staged
 协程调用点默认按[协程语法糖的排版约定](../../docs/cpp/coroutine.md#调用点排版)处理，无需配置 lint：启动前缀后按完整 lambda 排版，并给省略参数列表的无参 lambda 补 `()`。这个规则不改普通 lambda。预处理器的 `#` 会把实参拼写变成字符串内容；因此不对宏定义、字面量、注释或 `clang-format off` 区域做协程改写。对包住协程语法、可能是函数式宏的调用，保留其括号内的原文，不根据名字大小写猜测能否字符串化。
 
 工具不展开条件编译。若 `#if` 将前缀、捕获列表和函数体拆到不同分支，不跨指令猜测应在哪里插入 `()`；请在源码中显式写出参数列表。
+
+独立固定 toolkit 的消费仓可传 `--toolkit-root third-party/bbt-agent-toolkit`（放在其他参数前），以该版本的 Git 文件选择和检查引擎执行本仓 `cpp_format.format_source`。此参数仅由受信的调用脚本提供，不从 lint 配置读取。旧命令保持独立可用。

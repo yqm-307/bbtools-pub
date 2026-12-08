@@ -65,6 +65,8 @@ hook 的 C++ 候选规则扫描本次改动文件的完整内容：commit 使用
 
 完整的使用契约、30 个检查键、报告状态、扩展方式和当前边界见 [设计检查使用说明](docs/design-checks.md)。
 
+采用独立 toolkit 的项目可传 `--toolkit-root /path/to/trusted/toolkit`，要求其包含 `tools/lint/core/{source_scan,design_measure}.py` 和支持 `config_load(path, preset=...)` 的 `tools/complexity`。只使用项目固定的可信工具检出，不从被扫描目录发现引擎。R2 仍以 pub 的复杂度预设为基础，项目配置只覆盖显式字段；不提供 toolkit 路径时保留原入口。
+
 ```sh
 python3 tools/lint/lint.py --root /path/to/fixed-snapshot --config /path/to/design.toml --design --format json
 python3 tools/lint/lint.py --root /path/to/fixed-snapshot --config /path/to/design.toml --design --lang zh --format text

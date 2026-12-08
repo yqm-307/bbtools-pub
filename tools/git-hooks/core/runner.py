@@ -179,18 +179,32 @@ def level_of(cfg, rule):
     return cfg['rules'].get(rule, {}).get('level', 'fatal')
 
 
-def execute(stage, cfg, skipped, context):
+def local_rule_process(command, context, timeout, *, capture_stderr=False):
+    """Compatibility path for consumers that have not pinned a separate toolkit."""
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE if capture_stderr else None,
+                          text=True, start_new_session=True) as process:
+        try:
+            out, err = process.communicate(json.dumps(context), timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            raise
+        return process.returncode, out, err
+
+
+def execute(stage, cfg, skipped, context, run_rule=local_rule_process):
     """jev 出错汇总放在 finally：fatal 提前返回、退出 2、HookError 时也要打印。"""
     jev_errors = []
     try:
-        return run_rules(stage, cfg, skipped, context, jev_errors)
+        return run_rules(stage, cfg, skipped, context, jev_errors, run_rule)
     finally:
         if jev_errors:
             print(f'Jev 规则出错 {len(jev_errors)} 条（未阻塞，已逐条打印）：'
                   + ', '.join(dict.fromkeys(rule for rule, _ in jev_errors)), file=sys.stderr)
 
 
-def run_rules(stage, cfg, skipped, context, jev_errors):
+def run_rules(stage, cfg, skipped, context, jev_errors, run_rule):
     rules = cfg[stage]['rules']
     passed, skip_list, failures = [], [], []
     for i, rule in enumerate(rules):
@@ -208,46 +222,40 @@ def run_rules(stage, cfg, skipped, context, jev_errors):
         level = level_of(cfg, rule)
         jev = meta['kind'] == 'jev'
         failed = advisory = False
-        # Kill the rule process group on timeout, including formatter children.
-        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE if jev else None, text=True, start_new_session=True) as p:
-            try:
-                out, err = p.communicate(json.dumps(context), timeout=cfg['timeout_seconds'])
-                code = p.returncode
-            except subprocess.TimeoutExpired:
-                os.killpg(p.pid, signal.SIGKILL)
-                p.communicate()
-                if not jev:
-                    raise HookError(f'{rule}: timeout; remaining rules not run') from None
-                out, err, code = '', f'killed after {cfg["timeout_seconds"]}s\n', None
-            if jev:
-                errors = jev_outcome(rule, meta['name'], level, code, out, err)
-                jev_errors += [(rule, e) for e in errors]
-                if code == 0:
-                    print(f'PASS {rule}', file=sys.stderr)
-                    passed.append(rule)
-                continue
-            if p.returncode == 1:
-                rep = parse_report(rule, out)
-                if level in BLOCKING:
-                    failed = True
-                    failures.append((rule, meta, rep))
-                    if level == 'fatal':
-                        pending = [r for r in rules[i + 1:] if r not in skipped]
-                        print(render(rule, meta, rep, passed, skip_list, pending), file=sys.stderr)
-                        return 1
-                    print(f'FAIL {rule}  [{rep["code"]}]  {meta["name"]} (error, 继续执行其余规则)', file=sys.stderr)
-                elif level == 'warn':
-                    advisory = True
-                    print(f'WARN {rule}  [{rep["code"]}]  {meta["name"]}', file=sys.stderr)
-                    for problem in rep['problems']:
-                        print(f'  问题：{problem}', file=sys.stderr)
-                else:  # notice: 一行简注，不逐条展开
-                    advisory = True
-                    print(f'NOTE {rule}  [{rep["code"]}]  {meta["name"]}: {len(rep["problems"])} 条候选', file=sys.stderr)
-            if p.returncode not in (0, 1):
-                print(f'ERROR {rule}: remaining rules not run', file=sys.stderr)
-                return 2
+        try:
+            code, out, err = run_rule(command, context, cfg['timeout_seconds'], capture_stderr=jev)
+        except subprocess.TimeoutExpired:
+            if not jev:
+                raise HookError(f'{rule}: timeout; remaining rules not run') from None
+            out, err, code = '', f'killed after {cfg["timeout_seconds"]}s\n', None
+        if jev:
+            errors = jev_outcome(rule, meta['name'], level, code, out, err)
+            jev_errors += [(rule, e) for e in errors]
+            if code == 0:
+                print(f'PASS {rule}', file=sys.stderr)
+                passed.append(rule)
+            continue
+        if code == 1:
+            rep = parse_report(rule, out)
+            if level in BLOCKING:
+                failed = True
+                failures.append((rule, meta, rep))
+                if level == 'fatal':
+                    pending = [r for r in rules[i + 1:] if r not in skipped]
+                    print(render(rule, meta, rep, passed, skip_list, pending), file=sys.stderr)
+                    return 1
+                print(f'FAIL {rule}  [{rep["code"]}]  {meta["name"]} (error, 继续执行其余规则)', file=sys.stderr)
+            elif level == 'warn':
+                advisory = True
+                print(f'WARN {rule}  [{rep["code"]}]  {meta["name"]}', file=sys.stderr)
+                for problem in rep['problems']:
+                    print(f'  问题：{problem}', file=sys.stderr)
+            else:  # notice: 一行简注，不逐条展开
+                advisory = True
+                print(f'NOTE {rule}  [{rep["code"]}]  {meta["name"]}: {len(rep["problems"])} 条候选', file=sys.stderr)
+        if code not in (0, 1):
+            print(f'ERROR {rule}: remaining rules not run', file=sys.stderr)
+            return 2
         if failed or advisory:
             continue
         print(f'PASS {rule}', file=sys.stderr)
@@ -285,7 +293,22 @@ def push_updates(text):
     return updates
 
 
-def entry(stage):
+def load_rule_process(toolkit_root):
+    engine = toolkit_root.resolve() / 'tools/git-hooks/rule_process.py'
+    if engine.is_symlink() or not engine.is_file():
+        raise HookError(f'{engine}: expected a regular Python source file')
+    namespace = {'__name__': 'rule_process', '__file__': str(engine)}
+    try:
+        exec(compile(engine.read_bytes(), str(engine), 'exec'), namespace)
+    except Exception as exc:
+        raise HookError(f'{engine}: cannot load rule process: {exc}') from exc
+    run_rule = namespace.get('run_rule')
+    if not callable(run_rule):
+        raise HookError(f'{engine}: missing run_rule')
+    return run_rule
+
+
+def entry(stage, *, toolkit_root=None):
     parser = argparse.ArgumentParser()
     parser.add_argument('--skip-rules', action='append', default=[], metavar='RULE[,RULE]')
     if stage == 'commit':
@@ -294,6 +317,9 @@ def entry(stage):
         parser.add_argument('remote', nargs='?')
         parser.add_argument('url', nargs='?')
     args = parser.parse_args()
+    run_rule = local_rule_process
+    if toolkit_root is not None:
+        run_rule = load_rule_process(toolkit_root)
     cfg = config()
     values = args.skip_rules
     if stage == 'commit' and args.message_file:
@@ -306,7 +332,7 @@ def entry(stage):
     context = snapshot(cfg) if stage == 'commit' else {
         'config': cfg, 'updates': push_updates(sys.stdin.read()),
         'remote': args.remote, 'remote_url': args.url}
-    return execute(stage, cfg, skipped, context)
+    return execute(stage, cfg, skipped, context, run_rule)
 
 
 def guarded(call):

@@ -136,11 +136,13 @@ class Result:
 
 
 class Context:
-    def __init__(self, root, path, cfg, design, design_sections, baseline, lexical):
+    def __init__(self, root, path, cfg, design, design_sections, baseline, lexical,
+                 make_scan, measure, complexity_preset):
         self.root, self.path, self.cfg, self.design = root, path, cfg, design
         self.design_sections = design_sections
         self.baseline = baseline
-        self.scan = Scan(root, cfg, sorted(lexical))
+        self.scan = make_scan(root, cfg, sorted(lexical))
+        self.measure, self.complexity_preset = measure, complexity_preset
         self.sources = {}
         self.tus = set()
         self.links = {}
@@ -216,7 +218,9 @@ class Context:
         return None
 
 
-def run(root, path, args):
+def run(root, path, args, *, make_scan=Scan, measure=None, complexity_preset=None):
+    if measure is None:
+        import design_measure as measure
     checks = registry()
     legacy = aliases(checks)
     raw = tomllib.loads(path.read_text(encoding='utf-8')) if path else {}
@@ -256,7 +260,8 @@ def run(root, path, args):
         raise ValueError('design.manual requires manual check keys')
     keys = sorted(set(selected or checks))
     ctx = Context(root, path, cfg, design, design_sections, args.baseline,
-                  {checks[k].lexical for k in keys if k in active and checks[k].lexical})
+                  {checks[k].lexical for k in keys if k in active and checks[k].lexical},
+                  make_scan, measure, complexity_preset)
     summaries, findings, missing = [], [], []
     for key in keys:
         check = checks[key]
