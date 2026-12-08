@@ -5,8 +5,6 @@ from collections import Counter
 from difflib import SequenceMatcher
 
 from design import Check
-from design_measure import (BACKEND_VERSION, BackendMissing, backend_context,
-                            load_complexity, measure_file)
 
 # Raw-token count below which a body is plumbing boilerplate (getters, one-line
 # forwarders, trivial constructors, small test fixtures): excluded from both exact and
@@ -35,15 +33,15 @@ def measure_all(ctx, result, lizard_path=None):
         lizard_path = ctx.design.get('design.similar-functions', {}).get('lizard_path') or \
             ctx.design.get('design.complexity-delta', {}).get('lizard_path')
     try:
-        with backend_context(lizard_path) as lizard:
+        with ctx.measure.backend_context(lizard_path) as lizard:
             measured, partial = {}, []
             for path in sorted(ctx.sources):
-                functions, error = measure_file(lizard, path, ctx.sources[path])
+                functions, error = ctx.measure.measure_file(lizard, path, ctx.sources[path])
                 if error:
                     partial.append(f'{path}: {error}')
                 elif functions:
                     measured[path] = functions
-    except BackendMissing as error:
+    except ctx.measure.BackendMissing as error:
         result.gap('NO_MEASUREMENT_BACKEND', str(error))
         return None
     if partial:
@@ -163,10 +161,10 @@ def similar_functions(ctx, result):
 
 def complexity_findings(ctx, result):
     try:
-        with load_complexity(ctx.design.get('design.complexity-delta', {}).get('lizard_path') or
-                             ctx.design.get('design.similar-functions', {}).get('lizard_path')) as loaded:
+        with ctx.measure.load_complexity(ctx.design.get('design.complexity-delta', {}).get('lizard_path') or
+                                         ctx.design.get('design.similar-functions', {}).get('lizard_path')) as loaded:
             return _complexity_findings(ctx, result, *loaded)
-    except BackendMissing as error:
+    except ctx.measure.BackendMissing as error:
         result.gap('NO_MEASUREMENT_BACKEND', str(error))
         return
 
@@ -187,7 +185,11 @@ def _complexity_findings(ctx, result, common, structural, backend):
             return
         path = str(candidate)
     try:
-        config = common.config_load(path)
+        if ctx.complexity_preset is None:
+            config = common.config_load(path)
+        else:
+            config = common.config_load(path, preset=ctx.complexity_preset)
+            common.require(config['semantic']['rubric_version'] == 'bbt-semantic-v1', 'Unsupported rubric')
     except (ValueError, OSError) as error:
         raise ValueError(f'design.complexity-delta config: {error}') from error
 
@@ -231,7 +233,7 @@ def _complexity_findings(ctx, result, common, structural, backend):
             return
         try:
             scanned = structural.scan(ctx.root, config, commit,
-                                      backend=backend, backend_version=BACKEND_VERSION)
+                                      backend=backend, backend_version=ctx.measure.BACKEND_VERSION)
         except (ValueError, OSError) as error:
             result.gap('NO_BASELINE', f'baseline scan failed: {error}')
             return

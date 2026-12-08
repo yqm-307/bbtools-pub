@@ -8,6 +8,8 @@ Git 入口保持不变，规则已统一放入 `tools/lint/rules/`。Python 3.11
 - [本地 review gate](rules/review-gate/README.md)：推送前运行 lint、只读 pi review harness 和 JEV 准入判断。
 - [推送与 review ticket](../lint/rules/review-ticket/README.md)：推送范围、凭据字段、生成与核验边界。
 
+消费仓包装器可调用 `python3 -I tools/git-hooks/pinned_stage.py {commit,push} /path/to/trusted/toolkit [原阶段参数]`，使用调用仓已核对版本的 `tools/git-hooks/rule_process.py`。只替换规则子进程执行，不改变规则集合、推送范围、超时裁决或票据要求；指定引擎缺失时报错，不回退。原 stage 入口仍使用 pub，不接受从 Git 参数指定执行引擎。
+
 ## 本地启用
 
 先检查消费仓已有 `core.hooksPath`，不要覆盖其他 hook 系统。需要启用时在消费仓执行：

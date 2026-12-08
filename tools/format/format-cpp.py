@@ -15,6 +15,10 @@ from cpp_format import format_source
 CPP_EXTENSIONS = {'.c', '.cc', '.cpp', '.cxx', '.h', '.hh', '.hpp', '.hxx', '.inl', '.ipp'}
 
 
+def is_third_party(path):
+    return 'third-party' in path.parts
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     selected = parser.add_mutually_exclusive_group()
@@ -51,7 +55,7 @@ def main():
                         for entry in entries.split(b'\0') if entry.startswith(b'120000 ')}
     else:
         candidates = paths('diff', '--cached', '--name-only') | paths('ls-files', '-mo', '--exclude-standard')
-    files = sorted(p for p in candidates if p.suffix in CPP_EXTENSIONS and 'third-party' not in p.parts)
+    files = sorted(p for p in candidates if p.suffix in CPP_EXTENSIONS and not is_third_party(p))
     checked, changed = 0, {}
     for path in files:
         if args.staged:
@@ -89,6 +93,12 @@ def main():
 
 if __name__ == '__main__':
     try:
+        if len(sys.argv) > 2 and sys.argv[1] == '--toolkit-root':
+            import runpy
+            root = Path(sys.argv[2])
+            del sys.argv[1:3]
+            engine = runpy.run_path(str(root / 'tools/format-cpp/format_cpp.py'))
+            sys.exit(engine['main'](format_source, wanted_version='23.1.3', exclude_path=is_third_party))
         sys.exit(main())
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
         sys.exit(f'format-cpp: {error}')
