@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-09",
+  "commit": "74c40daca38f1826b7242f1bae7302a95c9cea17",
+  "base": "cb82969f7cf25fb4de31c6557a0102d8b1c52762",
+  "result": "pass",
+  "reviewer": "独立 reviewer（gpt-6.2-astra，四轮定向复核，未参与实现）",
+  "summary": "独立审查确认继承票据判定改为推送地址核对 + merge-base 共同历史快照 + 同路径同 blob 后满足 issue #36 的预期：squash 合并主线的票据随分支传播不再误拦，篡改、删除、冲突版本、跨分支合并出同 commit 双份路径、推送地址不符均被拒绝。前三轮共发现 8 个问题（含 plan 提交排除与票据快照身份不一致、pushurl 误伤两处 P1）均已修复并有回归用例，第四轮 verdict pass。96 个 hook 单测全过，issue 原始拓扑端到端复现通过。",
+  "checks": [
+    {
+      "id": "llm-review",
+      "kind": "attested",
+      "status": "pass",
+      "summary": "四轮定向复核：第一轮 fail（3 P1 + 测试缺口），第二轮 fail（2 P1 + 2 P2），第三轮 fail（1 P1 + 1 P2），第四轮 pass。pass 后按 reviewer 建议用 git remote get-url --push 单次调用替代手写 pushurl 分支，实测 insteadOf 展开后 hook 地址与 get-url --push 输出一致；重跑 96 单测全过、端到端复现通过。",
+      "evidence": {
+        "reviewer": "gpt-6.2-astra 独立 reviewer（deleg_f7866852 起连续四轮）",
+        "scope": "bbtools-pub cb82969f7cf25fb4de31c6557a0102d8b1c52762..74c40daca38f1826b7242f1bae7302a95c9cea17；tools/git-hooks/core/pushed.py 的继承票据判定、测试与 review-ticket README"
+      }
+    }
+  ],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": [
+      {
+        "rule_id": "R-REVIEW-1",
+        "priority": "P3",
+        "path": "tools/git-hooks/core/pushed.py",
+        "line": 80,
+        "summary": "配置多条 remote.<name>.pushurl 时 git remote get-url --push 只返回最后一条，多目的地镜像推送不授予继承豁免，退化为严格校验（fail-closed，代码内 ponytail 注释已标注）。"
+      },
+      {
+        "rule_id": "R-REVIEW-2",
+        "priority": "P3",
+        "path": "tools/git-hooks/core/pushed.py",
+        "line": 109,
+        "summary": "criss-cross 历史存在多个 merge-base 时只取第一个，可能漏掉另一条共同历史边界上的票据快照，退化为按新增校验（fail-closed，docstring 已注明）。"
+      }
+    ]
+  }
+}
