@@ -86,10 +86,12 @@ class HooksTest(unittest.TestCase):
         self.commit('ticket')
         return self.git('rev-parse', 'HEAD').stdout.strip()
 
-    def push_check(self, tip, old=None, extra=''):
+    def push_check(self, tip, old=None, extra='', remote=None, url=None):
         data = f'refs/heads/topic {tip} refs/heads/topic {old or self.base}\n' + extra
-        return self.run_cmd(sys.executable, '-I', str(self.tools / 'stages/push/main.py'),
-                            ok=False, input=data)
+        args = [sys.executable, '-I', str(self.tools / 'stages/push/main.py')]
+        if remote:
+            args += [remote, url or '']
+        return self.run_cmd(*args, ok=False, input=data)
 
     def test_commit_pass_and_index_not_worktree(self):
         self.put('hello.hpp', 'int Hello();\n')
@@ -409,6 +411,199 @@ class HooksTest(unittest.TestCase):
         self.git('commit', '-qm', 'new\n\n--skip-rules all')
         p = self.git('push', 'origin', 'main:topic', ok=False)
         self.assertIn('E-TICKET-MISSING', p.stderr)
+
+    def squash_merge(self, source, message='squash'):
+        """Reproduce a squash-merge shape: same tree as `source`, no ancestry link."""
+        self.git('checkout', source, '--', '.')
+        self.git('add', '-A')
+        self.git('commit', '-qm', message)
+        return self.git('rev-parse', 'HEAD').stdout.strip()
+
+    def feature_with_published_ticket(self, tamper=None):
+        """Issue #36 topology: ticket squash-merged into main, then inherited by the pushed feature.
+
+        Returns (tip, x, c): push tip, the out-of-history reviewed commit X, the new code commit C.
+        `tamper` may be 'modify', 'delete' or None.
+        """
+        base = self.base
+        # idempotent setup: discard leftovers from an earlier call in the same test
+        self.git('checkout', '-q', 'main')
+        self.git('reset', '-q', '--hard', base)
+        for branch in ('feature', 'topic-work'):
+            self.git('branch', '-D', branch, ok=False)
+        self.git('remote', 'remove', 'origin', ok=False)
+        self.git('remote', 'add', 'origin', 'https://example.invalid/x.git')
+        # mainline side branch: X code + ticket TA (like the pre-squash branch)
+        self.git('checkout', '-qb', 'topic-work')
+        self.put('x.txt', 'code x\n')
+        self.git('add', 'x.txt')
+        self.commit('code x')
+        x = self.git('rev-parse', 'HEAD').stdout.strip()
+        self.new_ticket(x)
+        ta = self.fill(x, merge_review={'unresolved_p1': [], 'explained_p1': [], 'notes': []})
+        # squash into main: tree == ta but X is not an ancestor
+        self.git('checkout', '-q', 'main')
+        m = self.squash_merge(ta)
+        self.assertEqual(self.git('merge-base', '--is-ancestor', x, m, ok=False).returncode, 1)
+        self.git('update-ref', 'refs/remotes/origin/main', m)
+        # feature branch diverges before the ticket was published, then merges main
+        self.git('checkout', '-qb', 'feature', base)
+        self.put('d.txt', 'diverge\n')
+        self.git('add', 'd.txt')
+        self.commit('diverge')
+        self.git('merge', '-q', '-m', 'merge main', m)
+        if tamper == 'modify':
+            path = self.ticket_file(x)
+            ticket = json.loads(path.read_text())
+            ticket['summary'] = 'tampered inherited ticket'
+            path.write_text(json.dumps(ticket))
+            self.git('add', '.config/review-tickets')
+            self.commit('tamper')
+        elif tamper == 'delete':
+            path = self.ticket_file(x)
+            self.git('rm', '-q', str(path.relative_to(self.repo)))
+            self.commit('delete inherited ticket')
+        # new code + its own ticket
+        self.put('c.txt', 'new code\n')
+        self.git('add', 'c.txt')
+        self.commit('new code c')
+        c = self.git('rev-parse', 'HEAD').stdout.strip()
+        self.new_ticket(c)
+        tip = self.fill(c)
+        self.git('update-ref', 'refs/remotes/origin/topic', base)  # old remote tip lacks the ticket
+        return tip, x, c
+
+    def test_published_ticket_inherited_from_mainline_is_not_new(self):
+        self.setting('[push]\nrules=["review-ticket","llm-review"]\n')
+        tip, x, c = self.feature_with_published_ticket()
+        url = 'https://example.invalid/x.git'
+        p = self.push_check(tip, old=self.base, remote='origin', url=url)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn('PASS review-ticket', p.stderr)
+        self.assertIn('PASS llm-review', p.stderr)
+        # the mainline may advance after the feature merged it: inheritance still holds
+        self.git('checkout', '-q', 'main')
+        self.put('ahead.txt', 'mainline moved\n')
+        self.git('add', 'ahead.txt')
+        self.commit('mainline advanced')
+        self.git('update-ref', 'refs/remotes/origin/main', self.git('rev-parse', 'HEAD').stdout.strip())
+        self.git('checkout', '-q', 'feature')
+        self.assertEqual(self.push_check(tip, old=self.base, remote='origin', url=url).returncode, 0)
+        # fetchurl/pushurl 分离时 hook 收到的是 pushurl，与 pushurl 一致即可继承
+        self.git('config', 'remote.origin.pushurl', 'https://push.invalid/x.git')
+        p = self.push_check(tip, old=self.base, remote='origin', url='https://push.invalid/x.git')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        # pushing through a URL that does not match the tracking refs grants no exemption
+        p = self.push_check(tip, old=self.base, remote='origin', url='https://elsewhere.invalid/y.git')
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn('E-TICKET-INVALID', p.stderr)
+
+    def test_inherited_ticket_tampering_and_deletion_still_fail(self):
+        self.setting('[push]\nrules=["review-ticket"]\n')
+        url = 'https://example.invalid/x.git'
+        for tamper in ('modify', 'delete'):
+            with self.subTest(tamper):
+                tip, x, c = self.feature_with_published_ticket(tamper=tamper)
+                p = self.push_check(tip, old=self.base, remote='origin', url=url)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn('E-TICKET-PUBLISHED', p.stderr, (tamper, p.stderr))
+                # control: the same push without tampering passes
+        tip, x, c = self.feature_with_published_ticket()
+        self.assertEqual(self.push_check(tip, old=self.base, remote='origin', url=url).returncode, 0)
+
+    def test_new_branch_push_exclusion_requires_matching_push_url(self):
+        """Pushing a commit already on the fetch remote as a new branch validates nothing
+        only when the push URL matches the tracking refs; a mismatched push target must
+        validate the full history instead of inheriting the exclusion."""
+        self.setting('[push]\nrules=["review-ticket"]\n')
+        self.git('remote', 'add', 'origin', 'https://example.invalid/x.git')
+        self.put('seed.txt', 'changed\n')
+        self.git('add', 'seed.txt')
+        self.commit('code without ticket')  # simulates content that reached the remote unchecked
+        tip = self.git('rev-parse', 'HEAD').stdout.strip()
+        self.git('update-ref', 'refs/remotes/origin/main', tip)
+        # matching push target: the content is published already, nothing new to validate
+        p = self.push_check(tip, old='0' * 40, remote='origin', url='https://example.invalid/x.git')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        # mismatched push target: full history is validated, the unticketed commit is rejected
+        p = self.push_check(tip, old='0' * 40, remote='origin', url='https://elsewhere.invalid/y.git')
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn('E-TICKET-MISSING', p.stderr)
+
+    def test_merged_duplicate_published_tickets_are_rejected(self):
+        """Two branches may each publish one ticket for the same commit at different date
+        paths; merging them must not let either copy inherit, because the merged tip then
+        carries two tickets for one commit."""
+        self.setting('[push]\nrules=["review-ticket"]\n')
+        self.git('remote', 'add', 'origin', 'https://example.invalid/x.git')
+        url = 'https://example.invalid/x.git'
+        self.put('x.txt', 'code x\n')
+        self.git('add', 'x.txt')
+        self.commit('code x')
+        x = self.git('rev-parse', 'HEAD').stdout.strip()
+        # branch A: ticket for X at today's date path
+        self.new_ticket(x)
+        ta = self.fill(x)
+        original = self.ticket_file(x).read_text()
+        self.git('update-ref', 'refs/remotes/origin/a', ta)
+        # branch B: same review recorded at a different date path
+        self.git('checkout', '-qb', 'branch-b', x)
+        ticket = json.loads(original)
+        other_date = '2026-12-01'
+        ticket['date'] = other_date
+        other = self.repo / '.config/review-tickets' / other_date / f'{x}.json'
+        other.parent.mkdir(parents=True, exist_ok=True)
+        other.write_text(json.dumps(ticket))
+        self.git('add', '.config/review-tickets')
+        self.commit('ticket on other date')
+        tb = self.git('rev-parse', 'HEAD').stdout.strip()
+        self.git('update-ref', 'refs/remotes/origin/b', tb)
+        # merge both published branches: tip carries both paths
+        self.git('checkout', '-qb', 'feature', x)
+        self.git('merge', '-q', '-m', 'merge a', ta)
+        self.git('merge', '-q', '-m', 'merge b', tb)
+        tip = self.git('rev-parse', 'HEAD').stdout.strip()
+        self.assertEqual(len(self.git('ls-tree', '-r', '--name-only', tip, '--', '.config/review-tickets').stdout.splitlines()), 2)
+        p = self.push_check(tip, old='0' * 40, remote='origin', url=url)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn('有多份 ticket', p.stderr)
+
+    def test_published_ticket_copied_to_another_path_is_rejected(self):
+        """Inheritance is decided per path: a byte-identical copy of a published ticket at a
+        new path is a duplicate ticket for the same commit, never an inherited one."""
+        self.setting('[push]\nrules=["review-ticket"]\n')
+        url = 'https://example.invalid/x.git'
+        tip, x, c = self.feature_with_published_ticket()
+        original = self.ticket_file(x)
+        copy_path = self.repo / '.config/review-tickets' / '2026-12-08' / f'{x}.json'
+        copy_path.parent.mkdir(parents=True, exist_ok=True)
+        copy_path.write_text(original.read_text())
+        self.git('add', '.config/review-tickets')
+        self.commit('duplicate ticket copy')
+        p = self.push_check(self.git('rev-parse', 'HEAD').stdout.strip(), old=self.base,
+                            remote='origin', url=url)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn('有多份 ticket', p.stderr)
+
+    def test_unpublished_ticket_for_out_of_history_commit_is_rejected(self):
+        """New tickets never skip validation: a copy of a published ticket under another
+        path, or a ticket for an object outside the push history, is not inherited."""
+        self.setting('[push]\nrules=["review-ticket"]\n')
+        tip, x, c = self.feature_with_published_ticket()
+        phantom = self.git('commit-tree', '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
+                           '-m', 'not in push history').stdout.strip()
+        path = self.repo / '.config/review-tickets' / '2026-12-09' / f'{phantom}.json'
+        ticket = json.loads(self.ticket_file(c).read_text())
+        ticket.update(commit=phantom)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(ticket))
+        self.git('add', '.config/review-tickets')
+        self.commit('phantom ticket')
+        p = self.push_check(self.git('rev-parse', 'HEAD').stdout.strip(), old=self.base,
+                            remote='origin', url='https://example.invalid/x.git')
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn('E-TICKET-INVALID', p.stderr)
+        self.assertIn('不在本次推送目标的历史中', p.stderr)
 
     def test_published_ticket_cannot_be_modified_deleted_or_tampered_with_code(self):
         for rules in ('review-ticket', 'review-gate'):
