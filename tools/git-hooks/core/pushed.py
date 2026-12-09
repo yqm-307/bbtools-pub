@@ -40,8 +40,12 @@ def changed_paths(commit):
     return [n for n in out.split('\0') if n]
 
 
-def plan(ctx, update):
-    """tip, base and the newest commit that changed code (None when only tickets are pushed)."""
+def plan(ctx, update, remote=None):
+    """tip, base and the newest commit that changed code (None when only tickets are pushed).
+
+    `remote` is the tracking-ref source once it is verified to match the push target;
+    new-branch commit exclusion must use the same identity as the ticket snapshot.
+    """
     tip = resolve(update['oid'])
     if not is_null(update['old']):
         old = resolve(update['old'])
@@ -50,8 +54,8 @@ def plan(ctx, update):
         base = mb.stdout.strip() if mb.returncode == 0 else empty_tree()
     else:
         args = ['rev-list', '--boundary', tip]
-        if ctx.get('remote'):
-            args += ['--not', f'--remotes={ctx["remote"]}']
+        if remote:
+            args += ['--not', f'--remotes={remote}']
         lines = git(*args).stdout.split()
         commits = [x for x in lines if not x.startswith('-')]
         bounds = [x[1:] for x in lines if x.startswith('-')]
@@ -64,16 +68,68 @@ def plan(ctx, update):
     return {'tip': tip, 'base': base, 'code': code, 'ref': update['remote_ref'], 'old': update['old']}
 
 
+def push_target_remote(ctx):
+    """跟踪引用的来源确认与本次推送地址一致才可用作已发布证据；fetchurl/pushurl
+    分离、直推 URL 或地址无法确认时，不授予继承豁免，新分支也不按远端排除提交。
+
+    pre-push 收到的是 insteadOf 展开后的实际推送地址（有 pushurl 时取 pushurl），
+    `git remote get-url --push` 返回同一个展开结果，逐字节比较即可。
+    """
+    remote, url = ctx.get('remote'), ctx.get('remote_url')
+    if not remote or not url:
+        return None
+    # ponytail: 多 pushurl 只取最后一条，多目的地镜像推送不授予豁免（fail-closed）
+    resolved = git('remote', 'get-url', '--push', '--', remote, check=False)
+    if resolved.returncode != 0 or resolved.stdout != url + '\n':
+        return None
+    return remote
+
+
 def candidates(ctx):
+    remote = push_target_remote(ctx)
     for update in ctx['updates']:
         if is_null(update['oid']):
             print(f'SKIP {update["remote_ref"]}: deletion has no candidate code', file=sys.stderr)
             continue
-        yield plan(ctx, update)
+        yield {**plan(ctx, update, remote=remote), 'remote': remote, 'remote_url': ctx.get('remote_url')}
+
+
+def published_ticket_blobs(info):
+    """被推远端跟踪引用与推送目标的共同历史里已发布的票据：path -> 该路径出现过的 blob SHA 集合。
+
+    快照取每条远端引用与 tip 的 merge-base，主线在功能分支合入后继续前进不影响继承判定；
+    票据本是不可变记录，内容一致即视为已发布。criss-cross 多 merge-base 只取第一个。
+    """
+    remote = info.get('remote')
+    if not remote:
+        return {}
+    refs = git('for-each-ref', '--format=%(refname)', f'refs/remotes/{remote}/').stdout.split()
+    pattern = re.compile(re.escape(TICKETS) + r'\d{4}-\d{2}-\d{2}/(?:' + OID.pattern + r')\.json\Z')
+    published = {}
+    for ref in refs:
+        mb = git('merge-base', ref, info['tip'], check=False)
+        if mb.returncode != 0:
+            if mb.returncode != 1:
+                raise HookError(mb.stderr.strip() or 'cannot determine merge base')
+            continue
+        base_rev = mb.stdout.split('\n')[0].strip()
+        rows = git('ls-tree', '-r', '-z', base_rev, '--', TICKETS.rstrip('/')).stdout.split('\0')
+        for row in rows:
+            if not row:
+                continue
+            meta, name = row.split('\t', 1)
+            if meta.split()[1] == 'blob' and pattern.match(name):
+                published.setdefault(name, set()).add(meta.split()[2])
+    return published
 
 
 def added_review_tickets(info):
-    """与推送目标原有树比较。既有票据是合并依据，不允许原地替换或移走。"""
+    """与推送目标原有树比较。既有票据是合并依据，不允许原地替换、篡改或移走。
+
+    共同历史中同路径同内容的票据视为已发布的继承票据：不校验、不作为本次代码的
+    审查凭据；同路径内容不同视为篡改，祖先历史里的票据在 tip 消失视为删除。远端
+    从未见过的票据才是本次新增，按其 commit 校验，同一 commit 的第二份票据不豁免。
+    """
     previous = info['base'] if is_null(info['old']) else info['old']
     fields = git('diff', '--name-status', '-z', '--no-renames', previous, info['tip'],
                  '--', TICKETS.rstrip('/')).stdout.split('\0')[:-1]
@@ -85,14 +141,32 @@ def added_review_tickets(info):
         if status != 'A':
             raise RuleFail('E-TICKET-PUBLISHED', [f'{info["ref"]}: 已发布票据不能修改、移动或删除：{path}'],
                            '保留历史清单；对新的代码提交另建票据。')
-        code = match[1]
-        if code != info['code']:
-            # 合入旧主线也会带入历史票据；它们不是本次代码的审查凭据，不追认变基前的 SHA。
-            _, record = load_ticket({**info, 'code': code})
-            if 'merge_review' not in record:
-                continue
-        added.append(code)
-    return added
+        added.append((path, match[1]))
+    published = published_ticket_blobs(info)
+    for path, versions in published.items():
+        blob = git('rev-parse', '--verify', '--quiet', f'{info["tip"]}:{path}', check=False).stdout.strip()
+        if not blob:
+            raise RuleFail('E-TICKET-PUBLISHED', [f'{info["ref"]}: 已发布票据不能修改、移动或删除：{path}'],
+                           '保留历史清单；对新的代码提交另建票据。')
+        if len(versions) > 1:
+            raise RuleFail('E-TICKET-PUBLISHED', [f'{info["ref"]}: 已发布票据存在冲突版本：{path}'],
+                           '同一票据在共同历史里出现不同内容；先核对远端记录再推送。')
+        if blob not in versions:
+            raise RuleFail('E-TICKET-PUBLISHED', [f'{info["ref"]}: 已发布票据被篡改：{path}'],
+                           '已发布内容不可变；对新的代码提交另建票据。')
+    # 同一 commit 在 tip 有两份路径时，新增的副本不参与继承豁免：唯一性是票据的
+    # 前提，重复票据必须进 load_ticket 报「有多份 ticket」，哪怕副本来自合并。
+    rows = git('ls-tree', '-r', '-z', info['tip'], '--', TICKETS.rstrip('/')).stdout.split('\0')
+    code_paths = {}
+    for row in rows:
+        if not row:
+            continue
+        name = row.split('\t', 1)[-1]
+        commit = re.fullmatch(re.escape(TICKETS) + r'\d{4}-\d{2}-\d{2}/(' + OID.pattern + r')\.json', name)
+        if commit:
+            code_paths.setdefault(commit[1], []).append(name)
+    duplicated = {code for _, code in added if len(code_paths.get(code, [])) > 1}
+    return [code for path, code in added if path not in published or code in duplicated]
 
 
 def review_ticket_targets(ctx):
