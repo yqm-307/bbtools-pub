@@ -292,6 +292,29 @@ python3 -IB third-party/bbtools-pub/tools/lint/review_prep.py \
 - 自动读取目标仓 `.config/lint.toml` 的 `[scope].exclude` 与 `[[exclude]]`；声明级规则（`type-role`、`T101`、`T401`、`nested-struct-in-class`、`header-implementation`）在改动行落入对应类型/函数体范围内即保留候选，语句级规则仅保留改动行。
 - 传入 `--compile-db` 时调用固定版 toolkit 的 `clang_tidy_diff.py` 并归并到 `R-401`；未传 `--compile-db` 或存在未覆盖文件/编译错误时显式记入「覆盖缺口」，绝不伪装通过。
 
+## CMake 目标依赖查询（扇入、扇出与环）
+
+改动公共 CMake 模块或调整构建边界前，可用纯标准库脚本只读查询目标的直接消费者（扇入）、直接依赖（扇出）和跨模块依赖环（SCC，含闭环见证），不触发构建也不修改仓库：
+
+```sh
+# 静态解析 CMakeLists.txt 与 *.cmake（不求值 if()/option() 和变量）
+python3 -B <pub>/tools/lint/cmake_deps.py \
+  --root /path/to/repo \
+  --target my::net \
+  --exclude 'tests/*' --exclude 'examples/*' \
+  --exclude-target '*_header_selfcheck' \
+  --format json
+
+# 或基于固定配置的 CMake --graphviz 导出查询精确目标图
+python3 -B <pub>/tools/lint/cmake_deps.py \
+  --graphviz build/deps.dot \
+  --format text
+```
+
+- 直接依赖与传递依赖分开输出；`${VAR}`、生成器表达式 `$<...>`、裸链接标志和未声明节点显式记入 `unresolved_edges`，不静默吞掉。
+- 默认退出码：`0` 表示查询完成（含存在环的只读报告），`2` 表示输入缺失、格式无效或 `--target` 不存在；显式传 `--fail-on-cycle` 时检出环返回 `1`。
+- 静态解析模式不展开 CMake 宏/函数或条件分支，精确依赖图以固定配置的 `--graphviz` 为准；高扇入本身不是缺陷，仅用于界定受影响消费者与回归范围。
+
 ## 覆盖边界与验证
 
 这是词法启发式，不展开宏、不做完整 C++ 语义解析、继承分析、预处理求值或编译数据库解析。未检测出的复杂声明仍可能漏计，`partial_files` 为空也不是 AST 完整性证明。初始化器、属性、函数指针、匿名类型、模板特化、复杂运算符、const 别名及注释归属尤其需要人工复核。函数体边界按花括号上下文推断；复杂宏可能无法识别。T101 的字段数包含私有字段，但触发必须有公开可变字段。T202 即使开启也只列人工候选。
