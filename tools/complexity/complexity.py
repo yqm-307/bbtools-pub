@@ -89,12 +89,14 @@ def run(args):
         require(not (args.base and args.baseline), 'Choose --base or --baseline, not both')
         base = structural.resolve_base(root, args.base, args.base_mode) if args.base else None
         report = structural.scan(root, config)
+        renamed_paths = None
         if base:
             old = structural.scan(root, config, base)
             require(not old['coverage']['skipped'], 'Base scan incomplete: ' + json.dumps(old['coverage']['skipped'], ensure_ascii=False))
+            renamed_paths = structural.git_renames(root, base)
         else:
             old = baseline_load(args.baseline, report)
-        findings = structural.compare(report, old, config)
+        findings = structural.compare(report, old, config, renamed_paths=renamed_paths)
     else:
         packet, reviews = json_load(args.packet), json_load(args.reviews)
         old = baseline_load(args.baseline, {'kind': 'semantic'})
