@@ -99,6 +99,7 @@ class Result:
         self.check = check
         self.rows = []
         self.missing = {}
+        self.provenance = {}
         self.status = 'manual_pending' if check.kind == 'manual' else 'not_reported'
         self.reason = None
 
@@ -263,12 +264,15 @@ def run(root, path, args, *, make_scan=Scan, measure=None, complexity_preset=Non
                   {checks[k].lexical for k in keys if k in active and checks[k].lexical},
                   make_scan, measure, complexity_preset)
     summaries, findings, missing = [], [], []
+    provenance = {}
     for key in keys:
         check = checks[key]
         enabled = key in active
         result = Result(check)
         if enabled:
             check.run(ctx, result)
+            if result.provenance:
+                provenance[key] = result.provenance
         else:
             result.status = 'disabled'
         summaries.append(dict(key=key, source_ref=check.source_ref, slug=check.slug,
@@ -293,6 +297,8 @@ def run(root, path, args, *, make_scan=Scan, measure=None, complexity_preset=Non
                                 manual_pending=manual, disabled=disabled),
                   counts=dict(by_key={row['key']: hits[row['key']] for row in summaries if row['enabled']},
                               by_status=dict(sorted(statuses.items()))))
+    if provenance:
+        report['provenance'] = provenance
     chinese = args.lang == 'zh'
     if chinese:
         for f in findings:
