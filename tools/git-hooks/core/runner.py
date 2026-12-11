@@ -15,7 +15,7 @@ import tomllib
 HOME = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(HOME.parent / 'lint/core'))
 import registry
-from configuration import BLOCKING, CONFIG as LINT_CONFIG, load_config, validate
+from configuration import BLOCKING, CONFIG as LINT_CONFIG, load_config, rule_timeout, validate
 
 META_KEYS = registry.META_KEYS
 CONFIG = '.config/bbt-git-hooks.toml'
@@ -222,12 +222,13 @@ def run_rules(stage, cfg, skipped, context, jev_errors, run_rule):
         level = level_of(cfg, rule)
         jev = meta['kind'] == 'jev'
         failed = advisory = False
+        timeout = rule_timeout(cfg, rule)
         try:
-            code, out, err = run_rule(command, context, cfg['timeout_seconds'], capture_stderr=jev)
+            code, out, err = run_rule(command, context, timeout, capture_stderr=jev)
         except subprocess.TimeoutExpired:
             if not jev:
                 raise HookError(f'{rule}: timeout; remaining rules not run') from None
-            out, err, code = '', f'killed after {cfg["timeout_seconds"]}s\n', None
+            out, err, code = '', f'killed after {timeout}s\n', None
         if jev:
             errors = jev_outcome(rule, meta['name'], level, code, out, err)
             jev_errors += [(rule, e) for e in errors]

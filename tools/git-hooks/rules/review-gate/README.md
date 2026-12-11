@@ -24,7 +24,12 @@ Pi 阅读候选代码并判断问题，JEV 按[固定中文量表](review-score.
 ```toml
 [push]
 rules = ["review-gate", "format", "secrets"]
+
+[rules.review-gate]
+timeout_seconds = 300
 ```
+
+顶层 `timeout_seconds`（默认 60 秒）继续约束其他静态规则；在 `schema_version = 2` 配置（如 `.config/lint.toml`）中，多阶段 `review-gate` 可通过 `[rules.review-gate].timeout_seconds` 单独放宽上限。
 
 | 环境变量 | 用途 |
 |---|---|
