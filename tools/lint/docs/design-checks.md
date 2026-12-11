@@ -14,7 +14,7 @@
 
 工具不会从目录名推断目标边界，也不会把编译数据库当成目标依赖声明。缺少必要输入时，报告会保留未覆盖状态。未覆盖不能解释为没有问题。
 
-当前实现支持 30 个设计检查键。测试样例已经覆盖这些键的正例、反例、合法例外和缺输入路径。真实消费仓的覆盖范围仍取决于实际编译数据库、契约声明和行为证据。
+内置检查见下表。真实消费仓的覆盖范围取决于实际编译数据库、契约声明和行为证据。
 
 ## 快速开始
 
@@ -62,7 +62,7 @@ python3 tools/lint/lint.py \
   --format json
 ```
 
-`--check` 可以重复传入。它只缩小报告范围，不会强制启用配置中没有启用的检查。没有传 `--check` 时，报告会列出全部 30 个内置键，未启用的键显示为 `disabled`。
+`--check` 可以重复传入。它只缩小报告范围，不会强制启用配置中没有启用的检查。没有传 `--check` 时，报告会列出全部内置键，未启用的键显示为 `disabled`。
 
 评审线索三件套（相似函数、复杂度增量、收紧的转发层候选）都是可选的 `clue` 检查，不进推荐配置，需要时显式启用。一次可复跑的运行示例：
 
@@ -123,7 +123,7 @@ cdb = "build-vscode/compile_commands.json"
 - 目标边界和禁止依赖必须写进 `[design]` 配置，不能从路径名称猜测。
 - 行为检查可以记录静态事实，但静态事实不能代替取消竞争、重试副作用等运行时回放。
 
-## 30 个检查键
+## 检查键
 
 下表中的判定类来自检查契约。`contract` 表示可以根据显式声明判定，`clue` 表示输出可复核线索，`behavior` 表示需要行为证据才能形成更强结论，`manual` 表示工具只整理人工复核材料。
 
@@ -158,7 +158,22 @@ cdb = "build-vscode/compile_commands.json"
 | `design.comment-restates-code` | 6.4 | 注释复述代码或已有外围说明 | clue | 复用 T202 的短变量注释候选。除 `restates_name` 外，只有按源码位置唯一定位到声明时才记录 `documentation_coverage`：接口说明须独占行、紧贴所属类型或函数，且该类型或函数必须是所在行的首个代码声明，不能借用上一行注释或同行更早声明的注释；使用点须引用同一声明，注释须在变量名所在行之前的两行内，且同属最内层函数体或 lambda 体。多行表达式不从接收者或限定名的起始行计距，无法定位变量名时不记录该使用点。同一注释只出证一次，使用行号去重。证据只提示人工复核；特殊值、范围、顺序、所有权和寿命约束仍应保留。候选文件缺 AST 时保留 `candidate/warn`，记录 `NO_AST` 和 `coverage.complete=false`，这个缺口不改变退出码。普通扫描的 T202 不变 |
 | `design.query-shaped-consumption` | 6.5 | 名称隐藏副作用 | behavior | 函数体、调用关系和行为证据 |
 | `design.similar-functions` | R1 | 跨文件相似函数体 | clue | lizard 原始记号、函数边界；预选后以原始记号验证 |
-| `design.complexity-delta` | R2 | 复杂度增量与存量 | clue | tools/complexity 的测量与基线差量；Git 基准（可选） |
+| `design.complexity-delta` | R2 | 复杂度增量与存量 | clue | tools/complexity 的测量与基线差量（Git 基准可选） |
+| `design.hidden-suspension` | R-408 | 普通返回值隐藏挂起 | clue | Git 快照、clangd、边界及挂起契约声明 |
+
+### 隐式挂起候选
+
+显式把 `design.hidden-suspension` 放入独立配置的 `[design].rules`，以干净的 Git 检出为 `--root`（唯一允许未跟踪的输入文件是本次使用的配置）。配置段 `[design."design.hidden-suspension"]` 包含：
+
+- `roots`：要解析的翻译单元路径或 glob；`boundaries`：已核实边界的声明路径或 glob。可用 `subjects` 指定要展开的完整函数限定名；设置后导出这些函数和已声明锚点之间的已解析边，不扩展到其他函数。
+- `anchors`：数组，每项为 `symbol`（完整限定名）、`arity`（声明形参数量）和 `contract`（仓相对 `path:line`）。不在已解析翻译单元中出现的声明需给 `declaration`（唯一的 `path:line`）；有共同的 C++ 编译参数才单独解析该声明文件，位置、限定名和形参数量必须共同匹配。通过 clangd 返回的声明位置连边，不用名称或进程内 AST 地址跨翻译单元拼接。
+- `coroutine_pin_file`（bbtools 消费仓）：从目标 Git 快照读取 pin。在干净检出上配置构建时传入 `-DBBT_REVIEW_SOURCE_SHA:STRING="$(git rev-parse HEAD)"`，把输入 SHA 记入 CMake cache（不改变构建行为）。核对该 SHA、CMake 源码根、干净依赖检出的 pin、所选编译命令的 include 根，并记录 clangd 解析到 pin 的直接头引用。其他显式搜索根出现 `bbt/coroutine`、直接头解析不匹配或未观察到直接引用时报告 `BUILD_SNAPSHOT_UNVERIFIED`。这不是全量 include 跟踪。
+
+报告头的 `provenance` 保存 `base/head`、配置、规则和编译数据库摘要，以及选用的快照和实际识别的试点函数。候选附声明、普通返回类型、调用位置、可复核的挂起契约和未解析边。工具不证明分支实际会发生，也不默认将回调体内的等待算成外层等待；未建全仓索引，不解析超预算调用链。选定主体出现未解析边时，即使没有候选，也会报告覆盖缺口。
+
+不带 `--baseline` 报 `inventory`；有基线时把涉及的文件是否变更（`affected`）与断点差量分别记录。首版只将新增边界声明文件标 `new`，Git 树无文件差异则标 `existing`；其余标 `unknown`，不做基线语义重放。所有结果仅为本地评审材料。
+
+**R-408 人工复核。** 按 [协程异步契约](../../../docs/cpp/coroutine.md) 核对实际挂起点、丢失异步类型的入口、适用的执行域和兼容约定。区分当前协程等待、仅提交、OS 线程阻塞和回调内等待。用声明、调用点和挂起证据记录「确认问题 / 合理保留 / 证据不足」；混合执行域按分支判断，非等待封口不因另一分支会等待就改成 Co-only。命名或候选本身不判违规，存量和新增分开，不把未覆盖当通过。提出迁移时核对启动时机、错误与取消以及跨挂起点的寿命。
 
 ### 评审线索三件套的证据边界
 

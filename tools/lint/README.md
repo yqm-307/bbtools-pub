@@ -63,7 +63,7 @@ hook 的 C++ 候选规则扫描本次改动文件的完整内容：commit 使用
 
 从 [config.example.toml](config.example.toml) 复制注释中的 `[design]` 段到独立审查配置，填写项目自己的头边界、目标、禁边及迁移契约。要共用 `[scope]`、`[rules]`、`[[retired]]` 等设置，可把现有配置复制到审查文件再追加该段；不要把 `[design]` 写进供旧 hook 调用的自动发现配置。
 
-完整的使用契约、30 个检查键、报告状态、扩展方式和当前边界见 [设计检查使用说明](docs/design-checks.md)。
+检查键、报告状态、扩展方式和当前边界见 [设计检查使用说明](docs/design-checks.md)。
 
 采用独立 toolkit 的项目可传 `--toolkit-root /path/to/trusted/toolkit`，要求其包含 `tools/lint/core/{source_scan,design_measure}.py` 和支持 `config_load(path, preset=...)` 的 `tools/complexity`。只使用项目固定的可信工具检出，不从被扫描目录发现引擎。R2 仍以 pub 的复杂度预设为基础，项目配置只覆盖显式字段；不提供 toolkit 路径时保留原入口。
 
@@ -73,7 +73,7 @@ python3 tools/lint/lint.py --root /path/to/fixed-snapshot --config /path/to/desi
 python3 tools/lint/lint.py --root /path/to/fixed-snapshot --config /path/to/design.toml --design --check design.caller-maintains-owner-state --format json
 ```
 
-- 普通模式不变。设计模式只选择 `[design].rules` 与 `[design].manual` 启用项；`--check` 缩小输出范围，不强制启用。未指定 `--check` 时列出 30 个内置键，包括 `disabled`。`--lang zh` 将告警正文显示为简体中文，省略或使用 `--lang en` 时保持英文；机器状态和报告证据字段保持原样。
+- 普通模式不变。设计模式只选择 `[design].rules` 与 `[design].manual` 启用项；`--check` 缩小输出范围，不强制启用。未指定 `--check` 时列出所有内置键，包括 `disabled`。`--lang zh` 将告警正文显示为简体中文，省略或使用 `--lang en` 时保持英文；机器状态和报告证据字段保持原样。
 - 语义项使用本机 `PATH` 上已安装且受信任的 clangd，实测后端 23.1.0。`cdb` 以 `--root` 为基准，默认 `build-vscode/compile_commands.json`；1.1 与 3.3 需要该文件。没有 CDB 而允许试探的静态项按文件后缀使用固定 C++17 或 C11，并加入 `-I <root>`，不能当成构建配置。CDB 应对应所查快照；每个文件只支持一种配置。工具不执行 CDB 命令，也不使用消费仓 `.clangd`、编译器插件、驱动查询或项目脚本。只接受语言版本、宏定义/撤销、包含目录和受控语法检查选项；调试、诊断、依赖文件和目标文件参数会被安全忽略，未知选项仍报告未覆盖。clangd 的临时配置在系统临时目录（尊重 `TMPDIR`）；不建后台索引。
 - 2.1、2.2 使用 clangd 解析的实际 include；目标与禁止关系来自配置，不从路径名猜测；2.2 不覆盖链接或全局符号依赖。3.4 的 `forbidden` 约束已归属生产目标的函数声明拼写，并不证明 ABI 可见性。T102/T401/T601/T501/T202 的原候选由 `Scan` 复用，词法事实不等于语义判决。
 - 2.4、5.1、5.2、5.3 加 `--baseline <rev>`，且 `--root` 必须为 Git 仓根；历史检查读取 `baseline..HEAD` 的 Git 对象，不读取 index。5.1 复用既有 `retired-symbol` 的新增行协议。要让 AST 和历史证据对应同一版本，用干净的固定提交快照，而不是在有本地修改的工作树混合两类结果。

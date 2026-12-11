@@ -241,7 +241,7 @@ class Clangd:
                     return message['result']
 
 
-def analyze(root, cdb, sources, timeout):
+def analyze(root, cdb, sources, timeout, *, inspect=None, declaration_sources=None):
     """Yield per-TU trees and diagnostics for one configuration; no global index."""
     path_env = os.pathsep.join(p for p in os.get_exec_path() if Path(p).is_absolute())
     binary = shutil.which('clangd', path=path_env)
@@ -250,6 +250,18 @@ def analyze(root, cdb, sources, timeout):
     selected, skipped = commands(root, cdb, sources)
     if not selected and not skipped:
         raise AstError('no CDB entries for selected source files')
+    if declaration_sources and selected:
+        # Standalone declaration probes are comparable only when the selected TUs
+        # share one sanitized C++ configuration. Never guess between different flags.
+        configurations = {tuple(item['arguments'][:-1]) for item in selected.values()}
+        (args,) = configurations if len(configurations) == 1 else ((),)
+        for relative in sorted(declaration_sources):
+            if args[-2:] != ('-x', 'c++'):
+                skipped[relative] = 'no common C++ configuration for declaration probe'
+                continue
+            header = str(root / relative)
+            selected[relative] = {'directory': str(root), 'file': header, 'arguments': [*args, header]}
+        sources = sources | declaration_sources
     for path in sorted(skipped):
         yield path, None, [skipped[path]], []
     if not selected:
@@ -274,6 +286,11 @@ def analyze(root, cdb, sources, timeout):
                     if not tree or uri not in clangd.diagnostics:
                         errors.append('clangd AST or diagnostics unavailable')
                     links = clangd.call('textDocument/documentLink', {'textDocument': doc}) if tree else []
+                    if inspect is not None and not errors:
+                        def lookup(method, position):
+                            return clangd.call(f'textDocument/{method}', {'textDocument': doc, 'position': position})
+
+                        inspect(path, tree, lookup)
                     yield path, tree, errors, links
                     clangd.send('textDocument/didClose', {'textDocument': doc})
                 clangd.call('shutdown', None)
