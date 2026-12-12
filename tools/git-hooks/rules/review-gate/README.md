@@ -34,10 +34,10 @@ Pi 阅读候选代码并判断问题，JEV 按[固定中文量表](review-score.
 rules = ["review-gate", "format", "secrets"]
 
 [rules.review-gate]
-timeout_seconds = 300
+timeout_seconds = 600
 ```
 
-顶层 `timeout_seconds`（默认 60 秒）继续约束其他静态规则；在 `schema_version = 2` 配置（如 `.config/lint.toml`）中，多阶段 `review-gate` 可通过 `[rules.review-gate].timeout_seconds` 单独放宽上限。
+顶层 `timeout_seconds`（默认 60 秒）继续约束其他静态规则。在 `schema_version = 2` 配置中，`[rules.review-gate].timeout_seconds` 限制整条规则的总耗时，包括并行审查和后续评分。示例沿用 pub 的取值，消费仓按实际耗时设置。
 
 | 环境变量 | 用途 |
 |---|---|

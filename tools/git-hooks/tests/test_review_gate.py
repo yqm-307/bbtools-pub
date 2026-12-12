@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from types import SimpleNamespace
 import unicodedata
 import unittest
 from unittest.mock import patch
@@ -297,9 +298,22 @@ class ReviewGateTest(unittest.TestCase):
         second_finding = {**ADVISORY_FINDING, "priority": "P3"}
         return repo, base, code, first_tip, capture, pi_calls, first_finding, second_finding
 
-    def record_pending_bytes(self, repo, data):
-        pending = repo / ".git" / "bbt-review" / "pending"
-        pending.write_bytes(hashlib.sha256(data).hexdigest().encode() + b"\n" + data)
+    def pending_file(self, repo):
+        return Path(self.git(repo, "rev-parse", "--absolute-git-dir")) / "bbt-review" / "pending"
+
+    def read_pending(self, repo):
+        checksum, _, data = self.pending_file(repo).read_bytes().partition(b"\n")
+        self.assertEqual(checksum.decode("ascii"), hashlib.sha256(data).hexdigest(),
+                         "the saved pending round must carry a matching checksum")
+        return json.loads(data)
+
+    def write_pending(self, repo, data, *, checksum=None, file_mode=0o600, dir_mode=0o700):
+        path = self.pending_file(repo)
+        payload = data if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False).encode("utf-8")
+        path.parent.mkdir(mode=0o700, exist_ok=True)
+        os.chmod(path.parent, dir_mode)
+        path.write_bytes((checksum or hashlib.sha256(payload).hexdigest()).encode("ascii") + b"\n" + payload)
+        os.chmod(path, file_mode)
 
     def assert_slim_jev_state(self, state, expected_output):
         self.assertLessEqual(set(state), {"task", "output"})
@@ -752,13 +766,77 @@ class ReviewGateTest(unittest.TestCase):
             state = json.loads(jev_states[0].read_text(encoding="utf-8"))
             self.assertEqual(state["output"]["kind"], "coverage")
 
-    def test_corrupt_pending_review_is_a_cache_miss_and_reruns_pi(self):
-        corruptions = {
-            "invalid JSON": b"{\"identity\":",
-            "missing created field": json.dumps({"identity": "x", "lanes": {}}).encode(),
+    def test_repeated_ticket_completion_does_not_extend_the_review_window(self):
+        with tempfile.TemporaryDirectory(prefix="bbt-review-resume-window-test-") as raw:
+            root = Path(raw)
+            repo, base, code, first_tip, capture, pi_calls, first_finding, second_finding = self.advisory_resume_setup(root)
+            later_finding = {**second_finding, "line": 2}
+            findings = [first_finding, later_finding]
+            saved_at = 1_700_000_000.0
+            clock = {"now": saved_at}
+            with patch.object(review_gate.pending_review, "time", SimpleNamespace(time=lambda: clock["now"])):
+                with self.assertRaises(RuleFail) as first_failure:
+                    self.run_check(
+                        repo,
+                        self.make_context(repo, base, first_tip),
+                        capture,
+                        extra_env={
+                            "BBT_REVIEW_FAKE_FINDINGS": json.dumps(findings, ensure_ascii=False),
+                            "BBT_REVIEW_PI_CALL_LOG": str(pi_calls),
+                        },
+                    )
+                self.assertEqual(first_failure.exception.code, "E-TICKET-MERGE-REVIEW")
+
+                # Half an hour later the ticket still lacks one record: this round resumes, then saves again.
+                clock["now"] = saved_at + 1800
+                second_tip = self.commit_ticket(repo, base, code, [first_finding])
+                with self.assertRaises(RuleFail) as second_failure:
+                    self.run_check(
+                        repo,
+                        self.make_context(repo, base, second_tip),
+                        capture,
+                        extra_env={
+                            "BBT_REVIEW_FAKE_FINDINGS": json.dumps(findings, ensure_ascii=False),
+                            "BBT_REVIEW_PI_CALL_LOG": str(pi_calls),
+                        },
+                    )
+                self.assertEqual(second_failure.exception.code, "E-TICKET-MERGE-REVIEW")
+                self.assertEqual(len(pi_calls.read_text(encoding="utf-8").splitlines()), 4,
+                                 "a ticket commit inside the window must reuse the first round")
+                self.assertEqual(self.read_pending(repo)["created"], saved_at,
+                                 "a resumed round must keep the first review's deadline")
+
+                # One hour after the first review the same, now complete, ticket must be reviewed again.
+                clock["now"] = saved_at + 3601
+                third_tip = self.commit_ticket(repo, base, code, findings)
+                self.run_check(
+                    repo,
+                    self.make_context(repo, base, third_tip),
+                    capture,
+                    extra_env={
+                        "BBT_REVIEW_FAKE_FINDINGS": json.dumps(findings, ensure_ascii=False),
+                        "BBT_REVIEW_PI_CALL_LOG": str(pi_calls),
+                    },
+                )
+                self.assertEqual(len(pi_calls.read_text(encoding="utf-8").splitlines()), 8,
+                                 "the pending round expires one hour after the first review, not one hour after the last ticket")
+
+    def test_stale_or_broken_pending_round_is_a_cache_miss_and_reruns_pi(self):
+        # The unchanged round is reused by the test above; here each case breaks exactly one condition
+        # of an otherwise real pending round, so no other check can explain the cache miss.
+        cases = {
+            "invalid JSON": lambda case: case.update(raw=b'{"identity":'),
+            "missing created field": lambda case: case["payload"].pop("created"),
+            "missing tip field": lambda case: case["payload"].pop("tip"),
+            "created older than one hour": lambda case: case["payload"].update(created=case["now"] - 3601),
+            "changed review identity": lambda case: case["payload"].update(identity="0" * 64),
+            "checksum mismatch": lambda case: case.update(checksum=hashlib.sha256(b"{}").hexdigest()),
+            "pending file readable by others": lambda case: case.update(file_mode=0o644),
+            "private directory readable by others": lambda case: case.update(dir_mode=0o750),
+            "ticket commit not immediately after the reviewed tip": lambda case: case.update(extra_commit=True),
         }
-        for name, data in corruptions.items():
-            with self.subTest(name=name), tempfile.TemporaryDirectory(prefix="bbt-review-corrupt-pending-test-") as raw:
+        for name, break_one in cases.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory(prefix="bbt-review-pending-miss-test-") as raw:
                 root = Path(raw)
                 repo, base, code, first_tip, capture, pi_calls, first_finding, second_finding = self.advisory_resume_setup(root)
                 with self.assertRaises(RuleFail) as first_failure:
@@ -772,7 +850,21 @@ class ReviewGateTest(unittest.TestCase):
                         },
                     )
                 self.assertEqual(first_failure.exception.code, "E-TICKET-MERGE-REVIEW")
-                self.record_pending_bytes(repo, data)
+                self.assertEqual(len(pi_calls.read_text(encoding="utf-8").splitlines()), 4)
+
+                pending = self.read_pending(repo)
+                case = {"payload": pending, "raw": None, "checksum": None, "file_mode": 0o600,
+                        "dir_mode": 0o700, "extra_commit": False, "now": pending["created"]}
+                break_one(case)
+                if case["extra_commit"]:
+                    subprocess.run(["git", "commit", "-qm", "unrelated", "--allow-empty"], cwd=repo, check=True)
+                self.write_pending(
+                    repo,
+                    case["raw"] if case["raw"] is not None else case["payload"],
+                    checksum=case["checksum"],
+                    file_mode=case["file_mode"],
+                    dir_mode=case["dir_mode"],
+                )
                 second_tip = self.commit_ticket(repo, base, code, [first_finding])
 
                 with self.assertRaises(RuleFail) as second_failure:
@@ -786,7 +878,8 @@ class ReviewGateTest(unittest.TestCase):
                         },
                     )
                 self.assertEqual(second_failure.exception.code, "E-TICKET-MERGE-REVIEW")
-                self.assertEqual(len(pi_calls.read_text(encoding="utf-8").splitlines()), 8)
+                self.assertEqual(len(pi_calls.read_text(encoding="utf-8").splitlines()), 8,
+                                 "a pending round whose required condition is broken must not be reused")
 
     def test_pending_review_save_error_keeps_merge_review_failure(self):
         with tempfile.TemporaryDirectory(prefix="bbt-review-save-error-test-") as raw:
