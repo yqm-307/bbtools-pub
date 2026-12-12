@@ -119,6 +119,7 @@ CHECKS = [Check('example-marker', 'explicit-review-marker', 'clue', check,
 | `[commit].rules` / `[push].rules` | 各阶段启用的规则 ID 数组；不存在阶段绑定目录 |
 | `[rules.<id>].level` | `fatal`（默认）/`error`/`warn`/`notice`，只影响 hook 违规，不改变全量告警模式；语义见上文级别表 |
 | `[rules.<id>].options` | 覆盖规则 meta 中的正整数阈值；未知阈值拒绝 |
+| `[rules.<id>].timeout_seconds` | 可选正整数，只覆盖该规则的 hook 子进程超时（秒）；未设时回落到顶层 `timeout_seconds` |
 | `[scope].exclude` | 路径 glob 数组，缩小源码检查范围；既有 whitespace/secrets 保留原范围 |
 | `[layout]` | `allowed_roots` / `allowed_gitlinks` 为精确路径数组，只被 new-root 和 third-party-layout 读取；默认空，启用对应规则时不可为空 |
 | `[[exclude]]` | `rule/path/symbol/reason` 四个非空字符串，按符号抑制 C++ 候选；T000 不可抑制 |

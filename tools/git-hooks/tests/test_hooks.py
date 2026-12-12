@@ -170,6 +170,30 @@ class HooksTest(unittest.TestCase):
         self.assertIn('timeout', p.stderr)
         self.assertNotIn('PASS format', p.stderr)
 
+    def test_per_rule_timeout_override_keeps_global_limit_for_other_rules(self):
+        self.put('seed.txt', 'changed\n')
+        self.git('add', 'seed.txt')
+        for name, delay in (('probe-slow', 2), ('probe-fast', 2)):
+            rule = self.tools.parent / f'lint/rules/{name}/main.py'
+            rule.parent.mkdir(parents=True, exist_ok=True)
+            rule.write_text(f'import time; time.sleep({delay})\n')
+            meta = dict(id=name, name=f'{name} name', description=f'{name} description',
+                        interface='git-change', kind='auto', fix=f'{name} fix', docs='docs/x.md')
+            (self.tools.parent / f'lint/rules/{name}/meta.toml').write_text(
+                ''.join(f'{k} = "{v}"\n' for k, v in meta.items()))
+        self.setting(
+            'schema_version = 2\n'
+            'timeout_seconds = 1\n'
+            '[commit]\n'
+            'rules = ["probe-slow", "probe-fast"]\n'
+            '[rules.probe-slow]\n'
+            'timeout_seconds = 5\n'
+        )
+        p = self.commit(ok=False)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn('PASS probe-slow', p.stderr)
+        self.assertIn('probe-fast: timeout', p.stderr)
+
     def test_report_protocol_rendering_and_meta_validation(self):
         self.put('seed.txt', 'changed\n')
         self.git('add', 'seed.txt')

@@ -88,10 +88,14 @@ def validate(data):
                 raise ValueError(f'{rule} is warning-only (warn or notice)')
     for rule, settings in cfg['rules'].items():
         meta = load_meta(rule)
-        if not isinstance(settings, dict) or set(settings) - {'level', 'options'}:
-            raise ValueError(f'{rule}: unknown settings; expected level/options')
+        if not isinstance(settings, dict) or set(settings) - {'level', 'options', 'timeout_seconds'}:
+            raise ValueError(f'{rule}: unknown settings; expected level/options/timeout_seconds')
         if settings.get('level', 'fatal') not in LEVELS:
             raise ValueError(f'{rule}: level must be one of {"/".join(LEVELS)}')
+        if 'timeout_seconds' in settings:
+            timeout_override = settings['timeout_seconds']
+            if type(timeout_override) is not int or timeout_override <= 0:
+                raise ValueError(f'{rule}: timeout_seconds must be a positive integer')
         options = settings.get('options', {})
         if not isinstance(options, dict) or set(options) - set(meta.get('options', {})):
             raise ValueError(f'{rule}: unknown options')
@@ -115,3 +119,15 @@ def load_config(path=None):
 
 def rule_options(cfg, rule, meta):
     return dict(meta.get('options', {}), **cfg['rules'].get(rule, {}).get('options', {}))
+
+
+def rule_timeout(cfg, rule):
+    if isinstance(cfg, dict):
+        rules = cfg.get('rules')
+        if isinstance(rules, dict):
+            settings = rules.get(rule)
+            if isinstance(settings, dict) and 'timeout_seconds' in settings:
+                return settings['timeout_seconds']
+        if 'timeout_seconds' in cfg:
+            return cfg['timeout_seconds']
+    return 60

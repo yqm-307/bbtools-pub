@@ -1432,6 +1432,74 @@ class ReviewGateTest(unittest.TestCase):
         self.assertNotIn("pi-review-gate-feedback.md", files)
         self.assertNotIn("jev-state.json", files, "a fail verdict without findings must block before the JEV scoring request")
 
+    def test_non_cxx_prompt_avoids_caller_search_contradiction_and_converges(self):
+        lane = next(item for item in review_gate.REVIEW_LANES if item["id"] == "behavior")
+        non_cxx = review_gate.build_prompt(
+            Path("/tmp/does-not-exist"), "base", "head",
+            ["tools/change-impact/qa-brief.sh", "README.md"], "diff", {}, lane,
+        )
+        self.assertIn("不要寻找 C++ 调用方", non_cxx)
+        self.assertNotIn("搜索调用方和兄弟路径", non_cxx)
+        self.assertNotIn("必须检查变更文件以及相关调用方或兄弟路径", non_cxx)
+        self.assertIn("立即返回 JSON", non_cxx)
+        self.assertIn("尽快返回 JSON", non_cxx)
+
+        cxx = review_gate.build_prompt(
+            Path("/tmp/does-not-exist"), "base", "head",
+            ["src/worker.cc"], "diff", {}, lane,
+        )
+        self.assertIn("直接调用方和兄弟路径", cxx)
+        self.assertIn("尽快返回 JSON", cxx)
+
+    def test_check_uses_per_rule_timeout_override(self):
+        observed_timeouts = []
+        original_lanes = review_gate.run_lane_reviews
+        original_jev = review_gate.run_jev
+
+        def fake_lanes(snapshot, base, head, changed, diff, lint_report, timeout):
+            observed_timeouts.append(("lanes", timeout))
+            return [(review_gate.REVIEW_LANES[0], {
+                "schema_version": 1,
+                "verdict": "pass",
+                "findings": [],
+                "checked": ["diff"],
+                "not_checked": [],
+                "verification_gaps": [],
+            })]
+
+        def fake_jev(review, p1s, timeout):
+            observed_timeouts.append(("jev", timeout))
+            return {
+                "status": "ok",
+                "action": "continue",
+                "scores": {"overall": 0.9, "grounding": 0.9, "response": 0.9},
+                "answers": {"grounding": {"confidence": 0.9}, "response": {"confidence": 0.9}},
+            }
+
+        review_gate.run_lane_reviews = fake_lanes
+        review_gate.run_jev = fake_jev
+        try:
+            with tempfile.TemporaryDirectory(prefix="bbt-review-timeout-test-") as raw:
+                root = Path(raw)
+                repo, base, head = self.build_change_repo(root)
+                ctx = self.make_context(repo, base, head)
+                ctx["config"] = {
+                    "timeout_seconds": 60,
+                    "rules": {"review-gate": {"timeout_seconds": 300}},
+                }
+                old_cwd = os.getcwd()
+                try:
+                    os.chdir(repo)
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        self.assertEqual(review_gate.check(ctx), 0)
+                finally:
+                    os.chdir(old_cwd)
+        finally:
+            review_gate.run_lane_reviews = original_lanes
+            review_gate.run_jev = original_jev
+
+        self.assertEqual(observed_timeouts, [("lanes", 300), ("jev", 300)])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -18,7 +18,7 @@ sys.path.insert(0, str(HERE.parents[1] / 'core'))
 sys.path.insert(0, str(HERE))
 from runner import git, guarded, report, rule_input  # noqa: E402
 from staged import contexts, files  # noqa: E402
-from configuration import rule_options  # noqa: E402
+from configuration import rule_options, rule_timeout  # noqa: E402
 from cpp import EXTENSIONS  # noqa: E402
 from registry import load_meta  # noqa: E402
 import jev  # noqa: E402
@@ -77,7 +77,7 @@ def check():
             skipped = ', '.join(f'{a.split(":")[1]}~{b.split(":")[1]}' for _, a, b in pairs[opts['max_pairs']:])
             errors.append(f'未判定 {len(pairs) - opts["max_pairs"]} 对（超过 max_pairs）：{skipped}')
             pairs = pairs[:opts['max_pairs']]
-        deadline = started + cfg['timeout_seconds'] - MARGIN_SECONDS
+        deadline = started + rule_timeout(cfg, RULE) - MARGIN_SECONDS
         with cf.ThreadPoolExecutor(WORKERS) as pool:
             futures = {pool.submit(judge, tree, pair, opts, deadline, audit): pair for pair in pairs}
             for future in cf.as_completed(futures):

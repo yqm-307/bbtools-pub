@@ -58,6 +58,19 @@ class ConfigRejectTest(LintCase):
         self.assert_reject(config_text(scan=('T101',),
                                        extra='[rules.T101]\nlevel = "block"\n'))
 
+    def test_rule_timeout_override_validation(self):
+        self.lint_config(config_text(scan=('T101',),
+                                     extra='[rules.review-gate]\ntimeout_seconds = 300\n'))
+        p = self.scan()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        for bad in ('0', '-5', 'true', '300.5', '"300"'):
+            with self.subTest(bad=bad):
+                self.assert_reject(
+                    config_text(scan=('T101',),
+                                extra=f'[rules.review-gate]\ntimeout_seconds = {bad}\n'),
+                    'timeout_seconds',
+                )
+
     def test_exclude_needs_all_four_keys(self):
         extra = ('[[exclude]]\nrule = "T501"\npath = "*"\nsymbol = "k*"\n')  # missing reason
         self.assert_reject(config_text(scan=('T501',), extra=extra))

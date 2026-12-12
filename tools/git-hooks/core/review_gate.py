@@ -16,7 +16,7 @@ import unicodedata
 
 from pushed import added_review_tickets, candidates
 from merge_review import ticket_p1s
-from runner import RuleFail
+from runner import RuleFail, rule_timeout
 
 HOOK_ROOT = Path(__file__).resolve().parents[1]
 TOOLS_ROOT = HOOK_ROOT.parent
@@ -28,7 +28,7 @@ DOCUMENT_SUFFIXES = {".md", ".rst", ".txt"}
 REVIEW_RULE_IDS = frozenset(
     re.findall(r"^### (R-\d{3}) ", REVIEW_RULES.read_text(encoding="utf-8"), re.MULTILINE)
 )
-REVIEW_SYSTEM_PROMPT = "只读代码审查 agent。只能调用 read、grep、find、ls。禁止 exec、bash、sh、shell、编辑、写文件和任何未列出的工具。当前工作目录就是目标 snapshot，只使用仓库相对路径，不要猜测或调用绝对路径。工具调用失败一次就记录 verification_gap，不要重复相同调用。只根据用户 prompt 提供的变更、规则和证据审查，最后返回用户 prompt 要求的 JSON。"
+REVIEW_SYSTEM_PROMPT = "只读代码审查 agent。只能调用 read、grep、find、ls。禁止 exec、bash、sh、shell、编辑、写文件和任何未列出的工具。当前工作目录就是目标 snapshot，只使用仓库相对路径，不要猜测或调用绝对路径。工具调用失败一次就记录 verification_gap，不要重复相同调用。只根据用户 prompt 提供的变更、规则和证据审查，拿到足以支撑判断的证据后立即返回用户 prompt 要求的 JSON，不要为了穷尽无关上下文持续展开搜索。"
 MECHANICAL_DIFF_LIMIT = 20000
 # Stay below JEV's default per-text and state caps, including after normalization and redaction.
 JEV_MAX_LIST_ITEMS = 64
@@ -266,11 +266,17 @@ def build_prompt(snapshot, base, head, changed, diff, lint_report, lane):
         "not_checked": ["未检查的范围及原因"],
         "verification_gaps": ["验证缺口及原因"],
     }
-    focus = lane["focus"]
-    scope = "必要时检查直接调用方和兄弟路径，但完成本车道判断后立即返回。"
-    if not any(Path(path).suffix in CXX_SUFFIXES for path in changed):
-        focus = "本次变更不包含 C/C++ 源文件。只检查文档结构、链接、示例一致性和规则文本，不检查 C++ 实现细节，也不要因为没有 C++ lint 命中而报告问题。"
-        scope = "只读取 changed_files 和它们直接引用的文件，不要遍历整个仓库，不要寻找 C++ 调用方。"
+    has_cxx = any(Path(path).suffix in CXX_SUFFIXES for path in changed)
+    if has_cxx:
+        focus = lane["focus"]
+        scope = "必要时检查直接调用方和兄弟路径，拿到足以支撑判断的证据后立即返回 JSON，不要无谓深挖无关文件。"
+        investigation = "使用这些只读工具按需检查变更文件、直接调用方和兄弟路径；证据已足以做出本车道判断时立即收尾，不要为了凑轮次反复读取。"
+        clean_guard = "不要凭空编造 finding。确认变更文件及直接相关的调用方或兄弟路径无实质问题后立即返回。"
+    else:
+        focus = "本次变更不包含 C/C++ 源文件。只检查文档结构、链接、配置/脚本逻辑与示例一致性，不检查 C++ 实现细节，也不要因为没有 C++ lint 命中而报告问题。"
+        scope = "只读取 changed_files 和它们直接引用的文件，不要遍历整个仓库，不要寻找 C++ 调用方或无关兄弟路径。"
+        investigation = "只使用这些只读工具核对 changed_files 及直接引用的文件，拿到足以支撑判断的证据后立即返回 JSON。"
+        clean_guard = "不要凭空编造 finding。核对完 changed_files 及直接引用的必要内容后立即返回。"
     diff_for_prompt = diff
     if lane["id"] == "mechanical" and len(diff) > MECHANICAL_DIFF_LIMIT:
         diff_for_prompt = (
@@ -282,13 +288,13 @@ def build_prompt(snapshot, base, head, changed, diff, lint_report, lane):
     return f"""你是一个在 git push 前运行的只读代码审查 agent。当前审查车道是“{lane['title']}”。
 
 阅读下面提供的 review 规则和仓库规则。你运行在目标提交的只读 snapshot 中。
-你只能调用 `read`、`grep`、`find`、`ls` 四个工具。禁止调用 `exec`、`bash`、`sh`、shell 或任何未列出的工具，也不要请求执行命令。当前工作目录就是目标 snapshot，只使用仓库相对路径。任何工具调用失败一次就写入 verification_gaps，不要重复相同调用。使用这些只读工具检查文件、搜索调用方和兄弟路径，在确认证据不可用前先主动检查仓库上下文。
+你只能调用 `read`、`grep`、`find`、`ls` 四个工具。禁止调用 `exec`、`bash`、`sh`、shell 或任何未列出的工具，也不要请求执行命令。当前工作目录就是目标 snapshot，只使用仓库相对路径。任何工具调用失败一次就写入 verification_gaps，不要重复相同调用。{investigation}
 审查从 base 到 head 的完整变更。
 
 本车道的审查重点是：{focus}
 审查范围：{scope}
-只负责本车道范围，不替其他车道重复审查。使用 lint 报告作为证据，仔细检查 diff。按适用的 `R-xxx` 条目逐条核对本车道范围，寻找具体缺陷、契约违反、同类修复遗漏，以及有实际意义的测试或验证缺口。
-不要凭空编造 finding。得出 clean 结论前，必须检查变更文件以及相关调用方或兄弟路径。
+只负责本车道范围，不替其他车道重复审查。使用 lint 报告作为证据，对照本车道适用的 `R-xxx` 条目检查 diff，重点找出具体缺陷、契约违反、同类修复遗漏，以及有实际意义的测试或验证缺口；不要做无关扩展探索，判断明确后尽快返回 JSON。
+{clean_guard}
 
 严格只返回一个 JSON 对象，不要返回 Markdown。JSON 必须符合以下 schema：
 {json.dumps(schema, ensure_ascii=False, indent=2)}
@@ -719,7 +725,7 @@ def evaluate_scores(jev_result):
 
 def check(context):
     root = Path(git("rev-parse", "--show-toplevel").strip())
-    timeout = int(context["config"].get("timeout_seconds", 60))
+    timeout = int(rule_timeout(context.get("config", {}), "review-gate"))
     for info in candidates(context):
         extra_p1s = []
         for code in added_review_tickets(info):
