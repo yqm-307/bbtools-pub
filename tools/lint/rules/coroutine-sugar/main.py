@@ -1,5 +1,11 @@
 """Enforce the public coroutine syntax layer over low-level runtime calls."""
+from pathlib import Path
 import re
+import sys
+
+if __name__ == '__main__':
+    tools = Path(__file__).resolve().parents[3]
+    sys.path[:0] = [str(tools / 'lint/core'), str(tools / 'git-hooks/core')]
 
 import scanner
 
@@ -47,3 +53,10 @@ def check(source, options):
             line = source.line(match.start())
             if line not in ignored:
                 yield line, message, match[0]
+
+
+if __name__ == '__main__':
+    from hook import check_changed_lines
+    from runner import guarded
+
+    sys.exit(guarded(lambda: check_changed_lines(RULE)))

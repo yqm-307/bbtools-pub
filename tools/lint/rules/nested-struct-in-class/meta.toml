@@ -1,0 +1,12 @@
+id = "nested-struct-in-class"
+name = "复杂类内嵌结构体"
+description = "class 内部嵌套定义了含行为或较多状态的 struct/class，核对是否应抽至模块 detail/ 支撑头"
+interface = "cpp"
+kind = "auto"
+report_class = "candidate"
+fix = "将承担独立状态、生命周期或行为的内嵌类型抽至同模块 detail/ 支撑头（或 detail/*Utils.{hpp,cc}），保持核心类头可读"
+docs = "docs/review.md"
+default_enabled = false
+
+[options]
+min_fields = 4
