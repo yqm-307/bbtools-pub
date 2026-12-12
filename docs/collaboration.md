@@ -53,6 +53,7 @@
   - 受保护文件（含 `AGENTS.md`、门禁脚本与 CI 配置）、公共契约、权限、新增外部依赖；
   - 等待/唤醒/取消竞争、调度状态机、对象寿命与资源收口路径；
   - 消费仓文档另列须独立审查的类别。
+  - **唯一审查清单与变更预筛**：自驱独立审查与 `review-gate` 共用同一份家族审查规则 [docs/review.md](review.md)。涉及 C/C++ 实现改动时，开发端动笔前先核对 [docs/cpp/README.md](cpp/README.md) 与固定版 toolkit `standards/cpp/style.md`；提交与派发独立审查前，在只读授权内运行 `tools/lint/review_prep.py` 生成本次 `base..HEAD` 变更的机器候选包（含可选 `clang-tidy` 差异结果），一并交给独立审查者按 `docs/review.md` 的 `R-xxx` 条目逐条做语义分诊。
   - 审查、定向修复与定向复核由 Agent 在功能分支内自驱闭环，按风险收敛、通过即停，不因非阻塞措辞反复整树复审；审查未通过或仍被阻塞时停下上报，不绕过。
 
 ## 5. 仓库卫生

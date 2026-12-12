@@ -26,6 +26,7 @@ python3 tools/lint/lint.py --root /path/to/source --config tools/lint/config.exa
 ```text
 lint/
 ├── lint.py                 全量扫描入口
+├── review_prep.py          变更范围的只读审查候选预筛入口（按 docs/review.md 分组）
 ├── config.example.toml     消费仓配置示例
 ├── core/
 │   ├── configuration.py    配置校验与规则参数
@@ -57,7 +58,7 @@ hook 违规级别（`[rules.<id>].level`，默认 `fatal`）：
 
 工具/配置/解析错误始终是退出码 2，不属于任何 level、不能降级。schema 1 的旧配置不接受 level，仍按各规则的既有默认级别运行。`header-implementation` 在两种 schema 下默认 `warn`。schema 2 可以显式选 `notice`、`warn`、`error` 或 `fatal`。
 
-hook 的 C++ 候选规则扫描本次改动文件的完整内容：commit 使用 index 冻结 tree，push 使用实际推送对象和旧远端/新分支边界；不读未暂存源码，不扫描无改动文件。头实现配对也基于同一 Git tree。既有 `comment-form` 仍只检查与新增/修改行相交的注释，`secrets` 仍只查新增行，`template-layout` 仍只查新增路径，其他既有检查的范围不变。
+hook 的 C++ 候选规则默认扫描本次改动文件的完整内容：commit 使用 index 冻结 tree，push 使用实际推送对象和旧远端/新分支边界；不读未暂存源码，不扫描无改动文件。声明 `hook_interface = "git-change"` 的 C++ 规则（`header-implementation`、`coroutine-sugar`、`nested-type-alias`、`await-in-non-async`、`blocking-in-coroutine`）在 hook 中仅检查本次新增/修改行（或多行声明相交范围），不放大存量行。头实现配对也基于同一 Git tree。既有 `comment-form` 仍只检查与新增/修改行相交的注释，`secrets` 仍只查新增行，`template-layout` 仍只查新增路径，其他既有检查的范围不变。
 
 ## 设计检查（显式启用，只报告）
 
@@ -183,7 +184,7 @@ allowed_gitlinks = ["third-party/example-dep"]
 每个目录的 `meta.toml` 必填字符串：`id`（等于目录名，配置和机器输出用）、`name`（报告里给人看的短名，全局唯一）、`description`（一句说明，写清命中条件）、`interface`、`kind`、`fix`、`docs`（仓库内规范路径）。三者职责不重叠：`id` 不改名、不翻译，`name` 不重复、不带判断词，`description` 不复述 `name`。ID 匹配 `[A-Za-z][A-Za-z0-9-]*`。可选：布尔 `default_enabled`（默认 false）、`[options]` 正整数默认阈值。缺项、多余键、非法值均拒绝。
 
 - `interface = "cpp"`：`main.py` 导出 `check(source, options)`，返回或 yield `(行号, 消息, 符号)`；行号从 1 开始，无符号用空字符串。两种入口调用同一函数。`source` 提供 `path/text/code/pairs/classes/line(offset)/top_classes()/variable_comments()/in_body(offset)/exists(path)`；`code` 已屏蔽字符串、注释和预处理行。不可变源码、词法信息与目录存在性由 core 提供，不要自行重读工作区文件。
-- `hook_interface = "git-change"`：仅用于具备 `cpp` 接口但还需保留独立 Git 改动范围的规则。快照调用 `check(source, options)`，hook 执行该规则脚本。`header-implementation` 用此接口保留原有的函数定义改动行过滤。
+- `hook_interface = "git-change"`：仅用于具备 `cpp` 接口但还需在 hook 中保留按改动行/声明范围过滤的规则。快照调用 `check(source, options)`，hook 执行该规则脚本。目前 `header-implementation`、`coroutine-sugar`、`nested-type-alias`、`await-in-non-async`、`blocking-in-coroutine` 采用此接口。
 - `interface = "git-change"`：兼容既有空白、格式、注释形态、模板路径和目录布局检查，stdin JSON 提供 `config/base/tree` 或 push `updates`；通过 `staged.contexts()` 取得改动范围。
 - `interface = "git-push"`：ticket、审查证据、密钥等既有推送检查，需要推送上下文，不伪造全量源码扫描的证据。Git 专用规则不加入 `scan.rules`；加入会返回 2。
 - `kind = "auto"` 表示现场检查，`attested` 表示只核对提交的证据，不执行实际审查，`jev` 表示请 Jev 判定，只告警、出错不阻塞，见 [Jev 判定规则](#jev-判定规则)。
@@ -214,8 +215,11 @@ Git 专用脚本通过返回 0；违规退出 1，并在 stdout 输出一个 JSO
 | T401 | 静态转发壳 | 无字段类的全部操作都是 static 单调用内联定义，至少 `forwarders = 2`；不判断 ABI 或适配价值 |
 | T501 | 历史版本命名 | 标识符含大写 V 加数字；不查字符串、注释、数字值，不自动改名 |
 | T601 | 测试接缝 | 生产范围标识符含 ForTest/TestAccess/for_test/test_inject；不追踪匿名测试全局状态 |
-| `nested-type-alias` | 深层模板类型 | 普通扫描默认启用；显式配置 `[scan].rules` 时仅运行列出的规则。筛查普通声明里显式写出的深层模板类型，不展开别名，不检查 `using`/`typedef` 的定义。见[类型别名：命名与评审](../../docs/cpp/naming-and-types.md#类型别名命名与评审)。这是词法候选，不解析复杂声明、模板表达式或宏，也不代替人判断名字。 |
-| `coroutine-sugar` | 协程语法糖 | 按标识符筛查协程低层调用（Scheduler、Coroutine、同步原语、async 内部接口）候选；默认关闭，严格仓库显式启用；例外写法见 [协程语法糖](../../docs/cpp/coroutine.md#3-用-lint-固化语法糖边界) |
+| `nested-type-alias` | 深层模板类型 | 普通扫描默认启用；显式配置 `[scan].rules` 时仅运行列出的规则；在 Git hook 中采用 `hook_interface = "git-change"`，仅检查本次新增/修改行。筛查普通声明里显式写出的深层模板类型，不展开别名，不检查 `using`/`typedef` 的定义。见[类型别名：命名与评审](../../docs/cpp/naming-and-types.md#类型别名命名与评审)。支持 `bbt-lint: ignore[-next-line] nested-type-alias` 与 `NOLINT`。 |
+| `coroutine-sugar` | 协程语法糖 | 按标识符筛查协程低层调用（Scheduler、Coroutine、同步原语、async 内部接口）候选；默认关闭，严格仓库显式启用；在 Git hook 中采用 `hook_interface = "git-change"`，仅检查本次新增/修改行；例外写法见 [协程语法糖](../../docs/cpp/coroutine.md#3-用-lint-固化语法糖边界) |
+| `await-in-non-async` | 非 async 函数内 await | 筛查具名 C++ 函数体内出现 `bbt_co_await` 但签名未返回 `bbt_co_async(...)` 的路径（豁免 lambda、`bbtco_ref`/`bbtco_defer`、`bbtco_main`、`main`）；默认关闭，在 Git hook 中仅检查本次新增/修改行；对应 [R-408](../../docs/review.md) |
+| `blocking-in-coroutine` | 协程路径阻塞线程原语 | 筛查 `std::this_thread::sleep_*`、`::sleep`、`usleep`、`nanosleep` 等会阻塞 worker 线程的调用；默认关闭，在 Git hook 中仅检查本次新增/修改行；对应 [R-409](../../docs/review.md) |
+| `nested-struct-in-class` | 复杂类内嵌结构体 | 候选规则：筛查 `class` 内嵌且含成员函数、继承、访问控制区段或字段数 `>= min_fields = 4` 的 `struct`/`class`，供人工核对是否应抽至模块 `detail/` 支撑头；默认关闭，推荐用于 `scan` 与 `review_prep.py`（写入 hook 时默认 `warn`）；对应 [R-208](../../docs/review.md) |
 | `func-naming` | 函数命名 | 人工复核候选：首词不在允许动词表、复杂词可换简单词、口语/占位词、词数超过 `max_words = 6` 四类；豁免构造/析构、运算符、main、全大写宏调用、override/final 与标准库兼容接口名（比较不分大小写，`Size`/`PushBack`/`owns_lock` 同款放行）；单词惯用名（`size`、`count`、`close`、`ready` 等只有一个词就能达意的访问器/状态词）与 `As`/`From`/`To` 开头的转换函数不报首词；默认关闭，加入 `[scan].rules` 或 hook 阶段 rules 启用；词表在 `rules/func-naming/main.py` 维护，语义正文见 `third-party/bbt-agent-toolkit/standards/general/naming.md`「函数命名」一节 |
 
 `func-naming` 的覆盖上限：词法提取不展开宏，含续行 `#define` 的文件跳过自由函数提取（漏报不报假），单行宏调用、复杂声明符与已发布公开 API 按人工复核处理；实参被完全屏蔽的对象初始化（如 `static Metrics g_metrics("name")`）与函数声明词法上不可区分，可能误报。误报用 `[[exclude]]` 按符号抑制；path/symbol 都是 fnmatch glob 且 `*` 可跨 `/`，三个常用写法：
@@ -272,6 +276,19 @@ python3 -B <pub>/tools/lint/lint.py \
 局部例外在定位行的上一行写 `// bbt-lint: ignore-next-line <rule> -- <reason>`，理由至少含一个非空白字符。范围较大的例外用 `[[exclude]]`，填写 `rule`、`path`、`symbol` 和 `reason`。`coverage.suppressed` 统计配置排除的候选，局部标记在生成候选前生效。
 
 快照检查跳过条件编译区域及跨预处理指令的定义。宏体、复杂签名、匿名类型和无法归属的边界可能漏报。async 检查遍历函数直接作用域和常见控制块，跳过嵌套 callable 与其他调用参数。类型检查只观察直接成员和基类拼写，类型名不参与触发判定。hook 中 `header-implementation` 保留既有词法覆盖行为，另两条规则沿用 C++ hook 的 `T000` 覆盖错误语义。启用后默认 `warn`，消费仓可在 schema 2 中用 `[rules.<id>].level` 选择其他 hook 级别。
+
+## 变更审查候选预筛（`review_prep.py`）
+
+派发独立审查前，可在消费仓根目录运行只读差异预筛，把本次 `base..head` 的词法候选与可选固定版 toolkit `clang-tidy` 差异诊断按 [家族审查规则](../../docs/review.md) 的 `R-xxx` 编号汇总输出，不阻断提交也不改工作树：
+
+```sh
+python3 -IB third-party/bbtools-pub/tools/lint/review_prep.py \
+  --root . --base origin/main --head HEAD \
+  [--compile-db build] --format markdown
+```
+
+- 自动读取目标仓 `.config/lint.toml` 的 `[scope].exclude` 与 `[[exclude]]`；声明级规则（`type-role`、`T101`、`T401`、`nested-struct-in-class`、`header-implementation`）在改动行落入对应类型/函数体范围内即保留候选，语句级规则仅保留改动行。
+- 传入 `--compile-db` 时调用固定版 toolkit 的 `clang_tidy_diff.py` 并归并到 `R-401`；未传 `--compile-db` 或存在未覆盖文件/编译错误时显式记入「覆盖缺口」，绝不伪装通过。
 
 ## 覆盖边界与验证
 

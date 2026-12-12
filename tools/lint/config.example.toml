@@ -4,8 +4,8 @@ timeout_seconds = 60
 enforce_blocks = true
 
 [scan]
-rules = ["T101", "T102", "T201", "T301", "T302", "T303", "T304", "T401", "T501", "T601", "nested-type-alias"]
-# 严格使用 bbtools 协程语法糖的仓库，将 coroutine-sugar 加入 scan.rules、commit.rules 和 push.rules。
+rules = ["T101", "T102", "T201", "T301", "T302", "T303", "T304", "T401", "T501", "T601", "nested-type-alias", "nested-struct-in-class"]
+# 严格使用 bbtools 协程语法糖与现代 C++ 变更行门禁的仓库，可将 coroutine-sugar、await-in-non-async、blocking-in-coroutine、nested-type-alias 加入 commit.rules 与 push.rules（均按 git-change 仅检本次新增/修改行）。
 
 # T 规则只放 scan：hook 中遇到条件编译（#if/#ifdef）或复杂宏会判为解析不完整并 exit 2，warn 不能降级。
 [commit]

@@ -21,9 +21,10 @@ from runner import HookError, RuleFail, rule_timeout
 
 HOOK_ROOT = Path(__file__).resolve().parents[1]
 TOOLS_ROOT = HOOK_ROOT.parent
+PUB_ROOT = TOOLS_ROOT.parent
 LINT_ENTRY = TOOLS_ROOT / "lint" / "lint.py"
-REVIEW_RULES = HOOK_ROOT / "rules" / "review-gate" / "review-rules.md"
-REVIEW_SCORE_POLICY = REVIEW_RULES.with_name("review-score.json")
+REVIEW_RULES = PUB_ROOT / "docs" / "review.md"
+REVIEW_SCORE_POLICY = HOOK_ROOT / "rules" / "review-gate" / "review-score.json"
 CXX_SUFFIXES = {".h", ".hh", ".hpp", ".hxx", ".c", ".cc", ".cpp", ".cxx"}
 DOCUMENT_SUFFIXES = {".md", ".rst", ".txt"}
 REVIEW_RULE_IDS = frozenset(
@@ -62,9 +63,9 @@ REVIEW_LANES = (
     },
 )
 LANE_RULE_IDS = {
-    "mechanical": {"R-001", "R-002", "R-003", "R-004", "R-005", "R-201", "R-202", "R-203", "R-205", "R-207", "R-301", "R-302", "R-303", "R-304", "R-305", "R-701", "R-702", "R-703"},
-    "contract": {"R-001", "R-002", "R-003", "R-004", "R-005", "R-101", "R-102", "R-103", "R-104", "R-105", "R-201", "R-204", "R-206", "R-701", "R-702", "R-703"},
-    "lifecycle": {"R-001", "R-002", "R-003", "R-004", "R-005", "R-401", "R-402", "R-403", "R-404", "R-405", "R-406", "R-407", "R-701", "R-702", "R-703"},
+    "mechanical": {"R-001", "R-002", "R-003", "R-004", "R-005", "R-201", "R-202", "R-203", "R-205", "R-207", "R-208", "R-301", "R-302", "R-303", "R-304", "R-305", "R-701", "R-702", "R-703"},
+    "contract": {"R-001", "R-002", "R-003", "R-004", "R-005", "R-101", "R-102", "R-103", "R-104", "R-105", "R-201", "R-204", "R-206", "R-209", "R-701", "R-702", "R-703"},
+    "lifecycle": {"R-001", "R-002", "R-003", "R-004", "R-005", "R-401", "R-402", "R-403", "R-404", "R-405", "R-406", "R-407", "R-408", "R-409", "R-701", "R-702", "R-703"},
     "behavior": {"R-001", "R-002", "R-003", "R-004", "R-005", "R-501", "R-502", "R-503", "R-504", "R-601", "R-602", "R-603", "R-604", "R-605", "R-701", "R-702", "R-703"},
 }
 
@@ -237,11 +238,17 @@ def rules_text(snapshot, lane=None):
     rules = REVIEW_RULES.read_text(encoding="utf-8")
     if lane is not None:
         selected = LANE_RULE_IDS[lane["id"]]
-        chunks = re.split(r"(?m)(?=^### R-\d{3} )", rules)
-        rules = "\n".join(
-            chunk for chunk in chunks
-            if not chunk.startswith("### R-") or chunk[4:9] in selected
-        )
+        kept_sections = []
+        for section in re.split(r"(?m)(?=^## )", rules):
+            if not re.search(r"^### R-\d{3} ", section, re.MULTILINE):
+                kept_sections.append(section)
+                continue
+            chunks = re.split(r"(?m)(?=^### R-\d{3} )", section)
+            header, rule_chunks = chunks[0], chunks[1:]
+            filtered = [chunk for chunk in rule_chunks if chunk[4:9] in selected]
+            if filtered:
+                kept_sections.append("\n".join([header.rstrip(), *filtered]))
+        rules = "\n\n".join(part.strip() for part in kept_sections if part.strip())
     sections = [rules]
     for relative_path in ("AGENTS.md", "REVIEW.md", ".config/review-rules.md"):
         content = read_tree_file(snapshot, relative_path)

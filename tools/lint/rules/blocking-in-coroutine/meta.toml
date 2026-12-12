@@ -1,0 +1,9 @@
+id = "blocking-in-coroutine"
+name = "协程路径阻塞线程原语"
+description = "新增代码直接调用会阻塞 worker 线程的原生 sleep 原语"
+interface = "cpp"
+hook_interface = "git-change"
+kind = "auto"
+fix = "协程上下文改用 bbtco_sleep(ms)；确属原生线程或 runtime 底层路径时加 bbt-lint ignore 注释并说明原因"
+docs = "docs/review.md"
+default_enabled = false

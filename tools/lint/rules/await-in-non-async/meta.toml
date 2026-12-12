@@ -1,0 +1,9 @@
+id = "await-in-non-async"
+name = "非 async 函数内 await"
+description = "函数体内调用 bbt_co_await，但外层函数声明未返回 bbt_co_async(...)"
+interface = "cpp"
+hook_interface = "git-change"
+kind = "auto"
+fix = "将函数返回类型声明为 bbt_co_async(T) 并配对 bbt_co_return，或确认应在 bbtco 协程入口/lambda 内调用；确有例外加 bbt-lint ignore 注释"
+docs = "docs/review.md"
+default_enabled = false

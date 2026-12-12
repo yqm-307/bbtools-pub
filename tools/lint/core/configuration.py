@@ -78,7 +78,7 @@ def validate(data):
     if not isinstance(cfg['rules'], dict):
         raise ValueError('rules must be a table')
     for rule in dict.fromkeys(cfg['commit']['rules'] + cfg['push']['rules']):
-        if rule in ('header-implementation', 'async-implementation-style', 'type-role'):
+        if rule in ('header-implementation', 'async-implementation-style', 'type-role', 'nested-struct-in-class'):
             settings = cfg['rules'].setdefault(rule, {})
             if isinstance(settings, dict):
                 settings.setdefault('level', 'warn')

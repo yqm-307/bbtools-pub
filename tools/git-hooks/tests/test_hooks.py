@@ -23,6 +23,8 @@ class HooksTest(unittest.TestCase):
         shutil.copytree(SOURCE.parent / 'lint', self.tools.parent / 'lint', ignore=shutil.ignore_patterns('__pycache__'))
         shutil.copytree(SOURCE.parent / 'format', self.tools.parent / 'format',
                         ignore=shutil.ignore_patterns('__pycache__', 'tests'))
+        (self.root / 'docs').mkdir(parents=True, exist_ok=True)
+        shutil.copy2(SOURCE.parents[1] / 'docs' / 'review.md', self.root / 'docs' / 'review.md')
         self.env = dict(os.environ, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
         for key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR'):
             self.env.pop(key, None)
@@ -308,8 +310,18 @@ class HooksTest(unittest.TestCase):
                      'header-implementation', 'jev-parallel-protocol', 'llm-review', 'new-root', 'retired-symbol',
                      'review-gate', 'review-ticket', 'secrets', 'template-layout', 'third-party-layout', 'whitespace'}
         self.assertLessEqual(canonical, names, '存量规则缺失：目录被删除或改名时须同步本测试')
-        self.assertLessEqual(names, canonical | {'nested-type-alias', 'async-implementation-style', 'type-role'},
-                             '新增规则须在此登记并附 meta/docs')
+        self.assertLessEqual(
+            names,
+            canonical | {
+                'nested-type-alias',
+                'async-implementation-style',
+                'type-role',
+                'await-in-non-async',
+                'blocking-in-coroutine',
+                'nested-struct-in-class',
+            },
+            '新增规则须在此登记并附 meta/docs',
+        )
         runner.HOME = SOURCE  # the template must itself be a loadable skeleton
         template = runner.tomllib.loads((SOURCE.parent / 'lint/rules/_template/meta.toml').read_text())
         self.assertEqual(set(template), runner.META_KEYS)

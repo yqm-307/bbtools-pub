@@ -1,8 +1,8 @@
-# 本地 review gate 规则
+# bbtools 家族代码审查规则（唯一真源）
 
-这份文件是 review-gate 发送给 reviewer 的稳定规则入口。规则按章节和稳定编号维护，供 reviewer 逐条核对变更。规则编号只增不复用，新增规则放入最接近的章节，无法归类时新增章节。
+这份文件是 bbtools 家族所有代码审查（包括日常自驱独立审查、人工审查与 `review-gate`）共用的唯一稳定规则入口。规则按章节和稳定编号维护，供 reviewer 逐条核对变更。规则编号只增不复用，新增规则放入最接近的章节，无法归类时新增章节。
 
-每条规则尽量包含四部分：检查什么、需要什么证据、正例或反例、如何报告 finding。规则正文保持短小，完整语言规范仍以来源文件为准。
+每条规则尽量包含四部分：检查什么、需要什么证据、正例或反例、如何报告 finding。规则正文保持短小，完整语言规范仍以来源文件为准。审查前若目标仓提供变更候选预筛入口（`tools/lint/review_prep.py`），在只读授权内先核对预筛线索再沿下列编号逐条做语义分诊。
 
 ## 0. 审查任务与输出
 
@@ -232,6 +232,26 @@ public:
 
 不要为了压缩行数删除已有能表达所有权或业务语义的别名。
 
+### R-208 复杂类不内嵌有状态 struct 且文件按固定语义块组织
+
+复杂 `class` 不在类体内内嵌承担状态机、生命周期、并发、资源收口或独立职责的辅助 `struct`/`class`（如同步闸门、工作节点记录、在途请求表项等）。此类辅助类型应抽至同模块 `detail/` 支撑头或 `detail/*Utils.{hpp,cc}`（按主题内聚聚合，不机械一 `struct` 一文件），保持核心类头可读。
+
+头文件与实现文件按 `docs/cpp/class-and-headers.md` 的固定语义块组织：`enum`、`using`/`typedef`、常量各自成块，不把大量非核心辅助结构体与常量混塞在核心类型头里。
+
+finding 须标出内嵌类型位置、其承担的独立状态或行为职责，以及应归入的模块 `detail/` 目标文件。
+
+来源：pub `docs/cpp/class-and-headers.md`。
+
+### R-209 单实体唯一性、公接口 ROI 与重构结构自证
+
+检查以下三项反过度抽象与反假重构底线：
+
+1. **单实体唯一性**：一个真实资源或实体（如一条已建立的连接）保持单一主拥有者，禁止拆出与主对象互相同步生命周期的私有影子对象（如同步整条连接的双壳结构），也不仅为建连方向或设计模式名称新增抽象基类或平行类层次。
+2. **公接口 ROI 与删除反例**：每个新增公开接口、状态枚举分支或抽象类须回答两问——① 调用频次与收益是否配得上它引入的复杂度（低频高成本能力宁可砍掉或留给上层，不预建无实证需求的排空/状态控制机制）；② 删掉这个类、接口或状态后，具体哪个可达场景会做错事？说不出具体反例即判冗余。
+3. **重构结构自证**：以「简化/重构/去重复」为目标的改动，须提供改前/改后一条真实调用链，说明具体消除了哪条状态同步、双账本或跨层协调路径；仅改名、搬移方法、修剪边角或漏改同根兄弟路径（如改了一批状态 `struct` 却遗漏同类 `struct`）判未完成。
+
+来源：toolkit `standards/general/design.md`、`agents/engineer/AGENTS.md`。
+
 ## 3. 命名、头文件和可读性
 
 ### R-301 名称表达行为、单位和方向
@@ -268,13 +288,19 @@ public:
 
 ## 4. 所有权、异步和并发
 
-### R-401 每个跨边界对象都有明确 owner
+### R-401 每个跨边界对象都有明确 owner 与现代 C++17 所有权写法
 
 沿成功、构造失败、提前返回、任务交接、挂起点、取消和关闭路径标出谁创建、谁持有、谁借用、谁负责完成和释放。引用、指针、`string_view`、`span` 和裸 `this` 不延长寿命。
 
 如果调用返回后仍会访问输入，必须复制必要数据、转移所有权、共享持有或依赖明确且可证明的外部寿命协议。检查 debug handle、索引和观测对象是否意外延长业务对象寿命。
 
-来源：toolkit `standards/cpp/style.md` 的“值、所有权与资源”，`standards/general/ownership-and-concurrency.md`。
+现代 C++17 所有权与惯用法底线：
+
+- 受管协程对象与长寿命对象优先以 `std::unique_ptr` 或 `std::shared_ptr` 持有；逻辑取消/关闭与物理销毁分离，外部观测用 `std::weak_ptr`，靠所有权自然释放完成销毁，不用手动 `delete` 或在异步回调仍可能访问时强行析构；
+- 覆盖虚函数写 `override`，空指针写 `nullptr`，大对象转移用 `std::move` 避免不必要拷贝，禁止把临时对象的 `std::string_view` 带出表达式或跨挂起点；
+- 多返回值优先稳定结果类型或 `tuple` + 语义别名与结构化绑定，不为每次操作堆砌一堆异构结果 `struct`；可泛化的类型解码/读取优先模板萃取 + `static_assert` 提示，不手写重复 per-type 样板，并优先复用标准库与目标仓已接入的基础库。
+
+来源：toolkit `standards/cpp/style.md`、`standards/cpp/clang-tidy.yaml`、`standards/general/ownership-and-concurrency.md`。
 
 ### R-402 async 函数默认使用顺序写法
 
@@ -328,6 +354,24 @@ bbt_co_async(Result) Run() {
 ### R-407 联合不变量使用同一保护范围
 
 检查哪些锁、执行域或原子协议保护哪些状态。多个字段分别是原子变量，不能自动形成一致快照。把“还接单且未满”和“入队”拆成两个独立操作时，应报告竞争窗口。
+
+### R-408 公开与跨模块可挂起操作不得丢失异步契约
+
+凡可能挂起当前协程的公开或跨模块操作，返回类型必须携带 `bbt_co_async(T)` 异步契约并由调用方配对 `bbt_co_await`（或显式 `bbt_co_fire`）。禁止普通返回类型在实现内部偷偷挂起，也禁止函数体内出现 `bbt_co_await` 而函数声明非 `bbt_co_async`。
+
+语义分诊必须查清实际挂起路径、执行域与兼容契约，不把命名命中当结论：例如即发即弃的 `AsyncWrite` 若不挂起等待完成则不判缺失 `async`；带选项的 `Close(CloseOptions)` 须区分非等待封口与等待排空模式；`bbtco` 顶层协程 lambda 与 `bbtco_main` 作为协程根入口豁免。
+
+反例是 `ReadResponse` 内部调用可挂起读操作却返回普通值，或 `SendBody` 函数体内写了 `bbt_co_await` 却未以 `bbt_co_async` 声明。finding 须给出调用链、挂起锚点、是否属于非挂起 fire 语义及最小契约修法。
+
+来源：pub `docs/cpp/coroutine.md` §2，`tools/lint/docs/design-checks.md`（`design.hidden-suspension`）。
+
+### R-409 协程语法糖优先、执行域约束与禁止线程阻塞原语
+
+同一意图存在 `SyntaxMacro` 公共语法糖（`bbtco` / `bbtco_noexcept` / `bbtco_desc` / `bbtco_sleep` / `bbtco_yield` / `bbtco_defer` / `bbtco_wait_for` / `bbtco_ev_*` / `bbtco_make_*` / `bbtco_main` / `bbt_co_*`）时优先使用语法糖，禁止业务代码直接调用底层调度器、事件工厂或 `detail::MakeAsyncOperation` 等内部实现；命中 `SyntaxMacro.hpp` 已登记缺口（如显式栈大小、指定目标 Processer）时须在调用处写明原因与忽略注释。
+
+只在协程运行时内使用的对象须显式遵守 `Co*` 命名与 `CoRuntimeOnly` 执行域约束；协程路径严禁使用阻塞工作线程的原生调用（如 `std::this_thread::sleep_for`、`::sleep`、`::usleep` 或持 `std::mutex` 跨挂起点），应改用 `bbtco_sleep` 与 `CoMutex` 等 `co_sync` 组件，原生阻塞操作只收敛在 `infra` / `runtime` 底层边界。
+
+来源：pub `docs/cpp/coroutine.md` §1/§3，`bbtools-coroutine` `SyntaxMacro.hpp`。
 
 ## 5. 控制流、宏和行为保持
 
