@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-12",
+  "commit": "ffe1b0d188a2ca48a3f167b7f81b8906dfa36236",
+  "base": "1649a93b79f20a836e10c2f202a292d72d66c754",
+  "result": "pass",
+  "reviewer": "Codex reviewer（独立初审及三次定向复核）",
+  "summary": "1649a93..ffe1b0d，树 fce922e。独立初审覆盖补票续接实现、文档、测试与准入边界。修复损坏记录回退及写入失败处理后复核通过；时限与取证提示增量复核确认不改变评分或失败阻断。最后仅复核超时示例和失效反例，确认权限、校验和、输入、提交相邻性及补票不续期等断言有效，hooks 103 项通过。未单独测试车道集合变化。以上独立结论不替代实际推送门禁。",
+  "checks": [],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": []
+  }
+}
