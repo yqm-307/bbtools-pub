@@ -10,6 +10,28 @@
   "merge_review": {
     "unresolved_p1": [],
     "explained_p1": [],
-    "notes": []
+    "notes": [
+      {
+        "rule_id": "R-104",
+        "priority": "P3",
+        "path": "tools/git-hooks/core/review_gate.py",
+        "line": 746,
+        "summary": "读取暂存文件失败会重新审查；但续接时用 Git 核对父提交或票据路径失败会阻断推送，不按暂存未命中处理。文档所说的读取失败须区分这两种情况。"
+      },
+      {
+        "rule_id": "R-401",
+        "priority": "P3",
+        "path": "tools/git-hooks/core/review_gate.py",
+        "line": 781,
+        "summary": "每个工作树只保留一轮记录。一次推送多个引用时，第一个代码候选即使与记录不匹配也会取走记录，后面的匹配分支只能重新审查。"
+      },
+      {
+        "rule_id": "R-501",
+        "priority": "P3",
+        "path": "tools/git-hooks/core/review_gate.py",
+        "line": 781,
+        "summary": "记录在核对票据提交是否夹带代码、计算基线、生成快照和执行 lint 之前即被取走。这些步骤失败后再推送，即使输入未变且未超时也要重跑 Pi，可能重新产生不同的意见。"
+      }
+    ]
   }
 }
