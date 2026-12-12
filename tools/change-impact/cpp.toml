@@ -1,0 +1,6 @@
+[targets]
+test_globs = ["Test_*"]
+exclude_globs = ["*_header_selfcheck", "*_test_support"]
+
+# Project ownership belongs in a consumer preset, not in this family default.
+[owners]

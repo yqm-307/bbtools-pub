@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-12",
+  "commit": "d94e2823fe41133a1c495d1f92d273722486c88c",
+  "base": "5e2127b1d456c154bd26e6136a264a9388bfa619",
+  "result": "pass",
+  "reviewer": "reviewer（独立审查及新基线定向复核）",
+  "summary": "5e2127b..d94e282，树 ac26f97。独立复核确认六文件补丁与原审查版本字节一致，固定引擎不变。核对维护与选测入口、家族预设、基线选择、错误退出和人工补核，未改变消费仓必跑项。脚本按文档用 sh 调用，未验证原生 Windows 或 macOS。复核不替代推送门禁。",
+  "checks": [],
+  "merge_review": {
+    "unresolved_p1": [],
+    "explained_p1": [],
+    "notes": [
+      {
+        "rule_id": "R-604",
+        "priority": "P3",
+        "path": "tools/change-impact/qa-brief.sh",
+        "line": 14,
+        "summary": "入口脚本缺少仓内自动回归；默认及替换预设、错误参数和依赖缺失等由手动回放核验，不作 CI 覆盖声明。"
+      },
+      {
+        "rule_id": "R-104",
+        "priority": "P3",
+        "path": "tools/change-impact/qa-brief.sh",
+        "line": 27,
+        "summary": "当前目录是分析根。固定引擎拒绝从子目录运行，但无法判断另一个能解析两端提交的仓库是否为预期目标，须由调用方核对仓库。"
+      },
+      {
+        "rule_id": "R-105",
+        "priority": "P3",
+        "path": "AGENTS.md",
+        "line": 23,
+        "summary": "维护入口已登记，但工具验证清单（实际在第 25 行）未单列选测脚本的必跑项。脚本做过手动回放，没有仓内自动化用例。"
+      },
+      {
+        "rule_id": "R-004",
+        "priority": "P3",
+        "path": "tools/change-impact/README.md",
+        "line": 7,
+        "summary": "自检示例按消费仓子模块布局给出，在 pub 仓自身不能直接复制运行；维护者需要去掉 third-party/bbtools-pub/ 前缀。"
+      },
+      {
+        "rule_id": "R-105",
+        "priority": "P3",
+        "path": "tools/change-impact/README.md",
+        "line": 7,
+        "summary": "工具说明没有单列 pub 自检命令。已从 pub 根用 sh tools/change-impact/qa-brief.sh --base HEAD^ --head HEAD 生成本次六文件改动简报。"
+      }
+    ]
+  }
+}

@@ -19,6 +19,30 @@
 - 按实际性质标记 `smoke`、`unit`、`integration`、`live`、`perf`，不把标签当作证据本身。CTest 名以模块为前缀时，标签和名称过滤同时生效，开发中可用 `ctest --test-dir build -L smoke -R '^<module>\.'` 只选某个模块的冒烟。
 - 检查构建开关、CTest 注册集和 CI 执行路径；空过滤、缺失二进制、`Not Run` 或被管道吞掉的失败都不能算通过。用例怎么设计、何时运行，见 toolkit 的 [测试设计](../../third-party/bbt-agent-toolkit/agents/qa/references/test-design.md) 和 [测试执行](../../third-party/bbt-agent-toolkit/agents/qa/references/test-execution.md)。
 
+### 用改动影响简报选测
+
+为已提交的 C++ 或 CMake 改动选测时，从消费仓根目录使用固定的 pub 和它固定的 toolkit，不借用仓外副本。先确认已递归初始化子模块，`git submodule status --recursive -- third-party/bbtools-pub` 中两层均应与固定提交一致。运行环境与参数见 [QA 入口](../../tools/change-impact/README.md)。
+
+将 `HEAD_SHA` 设为实际要验证的提交（例如 `HEAD_SHA=$(git rev-parse --verify HEAD)`），按任务选 **一个** 基线：
+
+| 要验证的改动 | 如何设置 `BASE` |
+|---|---|
+| 未合并 PR 的全部改动，目标分支已核对为 `origin/main` | `BASE=$(git merge-base origin/main "$HEAD_SHA")` |
+| 单个有父提交的普通提交 | `BASE=$(git rev-parse --verify "${HEAD_SHA}^")` |
+| 合并提交相对第一父提交引入的改动 | `BASE=$(git rev-parse --verify "${HEAD_SHA}^1")` |
+
+确认两端均解析成功后运行：
+
+```sh
+sh third-party/bbtools-pub/tools/change-impact/qa-brief.sh --base "$BASE" --head "$HEAD_SHA"
+```
+
+[家族预设](../../tools/change-impact/cpp.toml) 按 `Test_*` 识别候选测试目标，隐藏 `*_header_selfcheck` 和 `*_test_support`，不按目录猜归属。使用仓内映射时，在命令末尾用 `--rules FILE` **替换**整个预设。文件须同时提供 `[targets]` 的 `test_globs`、`exclude_globs` 和 `[owners]`，不能只写归属映射。
+
+沿候选目标找到本次构建中已注册的 **CTest 用例**，读断言后再决定是否选跑。例如关闭流程改动应核对下游的排空用例；只在内存中验证路由匹配的用例，不因链接同一网络库就必须追加。
+
+工具只比较两个提交。入口不可用、命令失败、候选为空、有归属缺口或仍有工作树改动时，对未覆盖部分按消费仓原流程人工选测。简报不代跑测试，也不能取消原有 smoke、必要 focused 或其他门禁。用消费仓入口执行选中的用例，在已有验收说明里留下基线与候选提交、选择理由、实跑结果或覆盖缺口。
+
 ## 3 复杂度工具
 
 Review C++ 实现、接口或抽象变化时，可用复杂度打分器作辅助参考，不作门禁。见[评审用法与边界](../../tools/complexity/README.md#在-review-中使用)。
