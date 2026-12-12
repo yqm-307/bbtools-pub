@@ -1,5 +1,6 @@
 import contextlib
 import datetime
+import hashlib
 import io
 import json
 import os
@@ -11,6 +12,7 @@ import tempfile
 import threading
 import unicodedata
 import unittest
+from unittest.mock import patch
 
 SOURCE = Path(__file__).resolve().parents[1]
 CORE = SOURCE / "core"
@@ -28,6 +30,10 @@ CAPTURING_PI = (
     "    for arg in args:\n"
     "        if arg.startswith('@'):\n"
     "            shutil.copyfile(arg[1:], os.path.join(capture, 'pi-' + name + '.md'))\n"
+    "call_log = os.environ.get('BBT_REVIEW_PI_CALL_LOG', '')\n"
+    "if call_log:\n"
+    "    with open(call_log, 'a', encoding='utf-8') as stream:\n"
+    "        stream.write(name + '\\n')\n"
     "if name == 'review-gate-feedback':\n"
     "    print(os.environ.get('BBT_REVIEW_FAKE_FEEDBACK') or json.dumps(\n"
     "        {'annotations': [{'id': 1, 'decision': 'accept', 'reason': 'short'}]}))\n"
@@ -281,6 +287,19 @@ class ReviewGateTest(unittest.TestCase):
             capture = self.write_capture_tools(root)
             output = self.run_check(repo, self.make_context(repo, base, head), capture, extra_env, expect)
             return {path.name: path.read_text(encoding="utf-8") for path in capture.iterdir()}, output
+
+    def advisory_resume_setup(self, root):
+        repo, base, code = self.build_change_repo(root)
+        first_tip = self.commit_ticket(repo, base, code)
+        capture = self.write_capture_tools(root)
+        pi_calls = root / "pi-calls.log"
+        first_finding = {**ADVISORY_FINDING, "priority": "P2"}
+        second_finding = {**ADVISORY_FINDING, "priority": "P3"}
+        return repo, base, code, first_tip, capture, pi_calls, first_finding, second_finding
+
+    def record_pending_bytes(self, repo, data):
+        pending = repo / ".git" / "bbt-review" / "pending"
+        pending.write_bytes(hashlib.sha256(data).hexdigest().encode() + b"\n" + data)
 
     def assert_slim_jev_state(self, state, expected_output):
         self.assertLessEqual(set(state), {"task", "output"})
@@ -691,6 +710,100 @@ class ReviewGateTest(unittest.TestCase):
                 os.chdir(old_cwd)
                 os.environ.clear()
                 os.environ.update(old_env)
+
+    def test_ticket_completion_resumes_same_pi_review_when_only_ticket_advances(self):
+        with tempfile.TemporaryDirectory(prefix="bbt-review-resume-test-") as raw:
+            root = Path(raw)
+            repo, base, code, first_tip, capture, pi_calls, first_finding, second_finding = self.advisory_resume_setup(root)
+
+            with self.assertRaises(RuleFail) as failure:
+                self.run_check(
+                    repo,
+                    self.make_context(repo, base, first_tip),
+                    capture,
+                    extra_env={
+                        "BBT_REVIEW_FAKE_FINDINGS": json.dumps([first_finding], ensure_ascii=False),
+                        "BBT_REVIEW_PI_CALL_LOG": str(pi_calls),
+                    },
+                )
+            self.assertEqual(failure.exception.code, "E-TICKET-MERGE-REVIEW")
+            self.assertEqual(len(pi_calls.read_text(encoding="utf-8").splitlines()), 4)
+
+            second_tip = self.commit_ticket(repo, base, code, [first_finding])
+            second_output = self.run_check(
+                repo,
+                self.make_context(repo, base, second_tip),
+                capture,
+                extra_env={
+                    "BBT_REVIEW_FAKE_FINDINGS": json.dumps([second_finding], ensure_ascii=False),
+                    "BBT_REVIEW_PI_CALL_LOG": str(pi_calls),
+                },
+            )
+
+            self.assertIn("PASS review-gate", second_output)
+            pi_call_names = pi_calls.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(pi_call_names), 4, "ticket-only retry must reuse the complete Pi result")
+            self.assertEqual(
+                set(pi_call_names),
+                {"review-gate-mechanical", "review-gate-contract", "review-gate-lifecycle", "review-gate-behavior"},
+            )
+            jev_states = sorted(capture.glob("jev-state-[0-9]*.json"))
+            self.assertEqual(len(jev_states), 1, "ticket completion must still run JEV once")
+            state = json.loads(jev_states[0].read_text(encoding="utf-8"))
+            self.assertEqual(state["output"]["kind"], "coverage")
+
+    def test_corrupt_pending_review_is_a_cache_miss_and_reruns_pi(self):
+        corruptions = {
+            "invalid JSON": b"{\"identity\":",
+            "missing created field": json.dumps({"identity": "x", "lanes": {}}).encode(),
+        }
+        for name, data in corruptions.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory(prefix="bbt-review-corrupt-pending-test-") as raw:
+                root = Path(raw)
+                repo, base, code, first_tip, capture, pi_calls, first_finding, second_finding = self.advisory_resume_setup(root)
+                with self.assertRaises(RuleFail) as first_failure:
+                    self.run_check(
+                        repo,
+                        self.make_context(repo, base, first_tip),
+                        capture,
+                        extra_env={
+                            "BBT_REVIEW_FAKE_FINDINGS": json.dumps([first_finding], ensure_ascii=False),
+                            "BBT_REVIEW_PI_CALL_LOG": str(pi_calls),
+                        },
+                    )
+                self.assertEqual(first_failure.exception.code, "E-TICKET-MERGE-REVIEW")
+                self.record_pending_bytes(repo, data)
+                second_tip = self.commit_ticket(repo, base, code, [first_finding])
+
+                with self.assertRaises(RuleFail) as second_failure:
+                    self.run_check(
+                        repo,
+                        self.make_context(repo, base, second_tip),
+                        capture,
+                        extra_env={
+                            "BBT_REVIEW_FAKE_FINDINGS": json.dumps([second_finding], ensure_ascii=False),
+                            "BBT_REVIEW_PI_CALL_LOG": str(pi_calls),
+                        },
+                    )
+                self.assertEqual(second_failure.exception.code, "E-TICKET-MERGE-REVIEW")
+                self.assertEqual(len(pi_calls.read_text(encoding="utf-8").splitlines()), 8)
+
+    def test_pending_review_save_error_keeps_merge_review_failure(self):
+        with tempfile.TemporaryDirectory(prefix="bbt-review-save-error-test-") as raw:
+            root = Path(raw)
+            repo, base, _, first_tip, capture, pi_calls, first_finding, _ = self.advisory_resume_setup(root)
+            with patch.object(review_gate.pending_review, "save", side_effect=OSError("disk full")):
+                with self.assertRaises(RuleFail) as failure:
+                    self.run_check(
+                        repo,
+                        self.make_context(repo, base, first_tip),
+                        capture,
+                        extra_env={
+                            "BBT_REVIEW_FAKE_FINDINGS": json.dumps([first_finding], ensure_ascii=False),
+                            "BBT_REVIEW_PI_CALL_LOG": str(pi_calls),
+                        },
+                    )
+            self.assertEqual(failure.exception.code, "E-TICKET-MERGE-REVIEW")
 
     def test_shared_baseline_excludes_published_main_but_keeps_candidate_edits(self):
         with tempfile.TemporaryDirectory(prefix="bbt-review-base-test-") as raw:
