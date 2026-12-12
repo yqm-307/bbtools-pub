@@ -14,9 +14,10 @@ import tarfile
 import tempfile
 import unicodedata
 
+import pending_review
 from pushed import added_review_tickets, candidates
 from merge_review import ticket_p1s
-from runner import RuleFail, rule_timeout
+from runner import HookError, RuleFail, rule_timeout
 
 HOOK_ROOT = Path(__file__).resolve().parents[1]
 TOOLS_ROOT = HOOK_ROOT.parent
@@ -121,6 +122,7 @@ def materialize_commit(root, commit, destination):
             bundle.extractall(destination)
     except (OSError, tarfile.TarError) as exc:
         raise GateError(f"cannot materialize {commit}: {exc}") from exc
+    return hashlib.sha256(archive.stdout).hexdigest()
 
 
 def review_base(root, info, remote_url, timeout):
@@ -275,7 +277,11 @@ def build_prompt(snapshot, base, head, changed, diff, lint_report, lane):
     else:
         focus = "本次变更不包含 C/C++ 源文件。只检查文档结构、链接、配置/脚本逻辑与示例一致性，不检查 C++ 实现细节，也不要因为没有 C++ lint 命中而报告问题。"
         scope = "只读取 changed_files 和它们直接引用的文件，不要遍历整个仓库，不要寻找 C++ 调用方或无关兄弟路径。"
-        investigation = "只使用这些只读工具核对 changed_files 及直接引用的文件，拿到足以支撑判断的证据后立即返回 JSON。"
+        investigation = (
+            "先逐项核对下方 diff 和规则，再针对未决问题补读 changed_files 及直接引用的文件。"
+            "已知路径直接读相关段落，独立读取合并到同一轮；已有证据不重复搜索。"
+            "拿到足以支撑判断的证据后立即返回 JSON。"
+        )
         clean_guard = "不要凭空编造 finding。核对完 changed_files 及直接引用的必要内容后立即返回。"
     diff_for_prompt = diff
     if lane["id"] == "mechanical" and len(diff) > MECHANICAL_DIFF_LIMIT:
@@ -296,7 +302,7 @@ def build_prompt(snapshot, base, head, changed, diff, lint_report, lane):
 只负责本车道范围，不替其他车道重复审查。使用 lint 报告作为证据，对照本车道适用的 `R-xxx` 条目检查 diff，重点找出具体缺陷、契约违反、同类修复遗漏，以及有实际意义的测试或验证缺口；不要做无关扩展探索，判断明确后尽快返回 JSON。
 {clean_guard}
 
-严格只返回一个 JSON 对象，不要返回 Markdown。JSON 必须符合以下 schema：
+严格只返回一个 JSON 对象，不要返回 Markdown。保留顶层字段 "schema_version": 1，字符串内的双引号须转义。JSON 必须符合以下 schema：
 {json.dumps(schema, ensure_ascii=False, indent=2)}
 
 verdict 是你对代码的审查结论，不是推送决定。P0/P1 留在 findings 中，不能因为作者愿意解释就降级。所有描述、理由与验证缺口用中文，路径和符号保留原名。
@@ -723,6 +729,39 @@ def evaluate_scores(jev_result):
     return True, "材料评分通过；推送不等于同意合并"
 
 
+def review_identity(context, info, archive_hash, inputs, lanes):
+    # The tip advances for a ticket commit; the reviewed code and every Pi input must not.
+    settings = [os.environ.get(name) for name in ("BBT_REVIEW_PI", "BBT_REVIEW_PI_PROVIDER", "BBT_REVIEW_BASE_URL")]
+    prompts = [(lane["id"], lane_model_settings(lane), digest(build_prompt(*inputs, lane))) for lane in lanes]
+    identity = [context.get("remote"), context.get("remote_url"), info["ref"], info["old"], info["base"], archive_hash,
+                REVIEW_SYSTEM_PROMPT, settings, prompts, digest(Path(__file__).read_text(encoding="utf-8"))]
+    return digest(json.dumps(identity, ensure_ascii=False))
+
+
+def advisory_only(findings):
+    return bool(findings) and all(row["priority"] in ("P2", "P3") for row in findings)
+
+
+def resume_advisory(pending, identity, info, lanes):
+    results = pending_review.resume(pending, identity, info, lanes)
+    if results is None:
+        return None
+    # Only malformed saved data can fall back to live Pi. Live review failures still block.
+    try:
+        for _, result in results:
+            validate_review(result)
+            for field in ("checked", "not_checked", "verification_gaps"):
+                if not all(isinstance(item, str) for item in result[field]):
+                    return None
+            for row in result["findings"]:
+                if not isinstance(row["summary"], str) or not isinstance(row["evidence"], str):
+                    return None
+        review = merge_lane_reviews(results)
+    except (GateError, RuleFail, TypeError, KeyError):
+        return None
+    return (results, review) if advisory_only(review["findings"]) else None
+
+
 def check(context):
     root = Path(git("rev-parse", "--show-toplevel").strip())
     timeout = int(rule_timeout(context.get("config", {}), "review-gate"))
@@ -739,6 +778,7 @@ def check(context):
                     raise RuleFail("E-REVIEW-GATE", [f"{info['ref']} 补交票据：{reason}"])
             continue
         head = info["code"]
+        pending = pending_review.take()
         if head != info["tip"] and git("diff", "--name-only", head, info["tip"], "--", ".", ":(exclude).config/review-tickets/**", cwd=root):
             raise GateError("票据提交还修改了代码，不能按原候选审查")
         base = review_base(root, info, context.get("remote_url"), timeout)
@@ -748,13 +788,32 @@ def check(context):
         diff = diff_text(root, base, head)
         with tempfile.TemporaryDirectory(prefix="bbt-review-snapshot-") as work:
             snapshot = Path(work) / "snapshot"
-            materialize_commit(root, head, snapshot)
+            archive_hash = materialize_commit(root, head, snapshot)
             lint_report = run_lint(snapshot, changed, timeout, deleted=deleted)
-            lane_reviews = run_lane_reviews(snapshot, base, head, changed, diff, lint_report, timeout)
-            review = merge_lane_reviews(lane_reviews)
+            inputs = snapshot, base, head, changed, diff, lint_report
+            lanes = active_review_lanes(changed, diff)
+            identity = review_identity(context, info, archive_hash, inputs, lanes)
+            resumed = resume_advisory(pending, identity, info, lanes)
+            if resumed is None:
+                lane_reviews = run_lane_reviews(*inputs, timeout)
+                review = merge_lane_reviews(lane_reviews)
+                created = None
+            else:
+                lane_reviews, review = resumed
+                created = pending["created"]
+                print(f"NOTE review-gate  {info['ref']}  resume=advisory-ticket code={head}")
             reason = blocking_review_reason(review)
             if not reason:
-                p1s = ticket_p1s(info, review["findings"], lambda rows: review_feedback(snapshot, rows, timeout))
+                findings = review["findings"]
+                try:
+                    p1s = ticket_p1s(info, findings, lambda rows: review_feedback(snapshot, rows, timeout))
+                except RuleFail as failure:
+                    if failure.code == "E-TICKET-MERGE-REVIEW" and advisory_only(findings):
+                        try:
+                            pending_review.save(identity, info["tip"], lane_reviews, created=created)
+                        except (OSError, HookError):
+                            failure.problems.append("无法暂存本轮审查，补票后将重新审查。")
+                    raise
                 jev_result = run_jev(review, p1s + extra_p1s, timeout)
                 allowed, reason = evaluate(review, jev_result)
                 if allowed:
