@@ -29,7 +29,7 @@ level = "notice"
 level = "warn"
 
 [rules.review-gate]
-timeout_seconds = 300
+timeout_seconds = 600
 
 # 规范示例故意展示布局和命名语义，不作为自身规则的被测产品代码。
 [[exclude]]

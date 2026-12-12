@@ -277,7 +277,11 @@ def build_prompt(snapshot, base, head, changed, diff, lint_report, lane):
     else:
         focus = "本次变更不包含 C/C++ 源文件。只检查文档结构、链接、配置/脚本逻辑与示例一致性，不检查 C++ 实现细节，也不要因为没有 C++ lint 命中而报告问题。"
         scope = "只读取 changed_files 和它们直接引用的文件，不要遍历整个仓库，不要寻找 C++ 调用方或无关兄弟路径。"
-        investigation = "只使用这些只读工具核对 changed_files 及直接引用的文件，拿到足以支撑判断的证据后立即返回 JSON。"
+        investigation = (
+            "先逐项核对下方 diff 和规则，再针对未决问题补读 changed_files 及直接引用的文件。"
+            "已知路径直接读相关段落，独立读取合并到同一轮；已有证据不重复搜索。"
+            "拿到足以支撑判断的证据后立即返回 JSON。"
+        )
         clean_guard = "不要凭空编造 finding。核对完 changed_files 及直接引用的必要内容后立即返回。"
     diff_for_prompt = diff
     if lane["id"] == "mechanical" and len(diff) > MECHANICAL_DIFF_LIMIT:
@@ -298,7 +302,7 @@ def build_prompt(snapshot, base, head, changed, diff, lint_report, lane):
 只负责本车道范围，不替其他车道重复审查。使用 lint 报告作为证据，对照本车道适用的 `R-xxx` 条目检查 diff，重点找出具体缺陷、契约违反、同类修复遗漏，以及有实际意义的测试或验证缺口；不要做无关扩展探索，判断明确后尽快返回 JSON。
 {clean_guard}
 
-严格只返回一个 JSON 对象，不要返回 Markdown。JSON 必须符合以下 schema：
+严格只返回一个 JSON 对象，不要返回 Markdown。保留顶层字段 "schema_version": 1，字符串内的双引号须转义。JSON 必须符合以下 schema：
 {json.dumps(schema, ensure_ascii=False, indent=2)}
 
 verdict 是你对代码的审查结论，不是推送决定。P0/P1 留在 findings 中，不能因为作者愿意解释就降级。所有描述、理由与验证缺口用中文，路径和符号保留原名。
