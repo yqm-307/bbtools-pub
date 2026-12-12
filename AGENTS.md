@@ -14,6 +14,7 @@
 | 改规范正文、新增或调整专项 | [README.md](README.md) 的阅读路径与「维护规则」，再进入对应职责目录 |
 | 改本地 Git hooks | [tools/git-hooks/README.md](tools/git-hooks/README.md) |
 | 改复杂度打分器 | [tools/complexity/README.md](tools/complexity/README.md) |
+| 维护 QA 选测入口与家族预设 | [tools/change-impact/README.md](tools/change-impact/README.md) |
 | 开工与测试前核对依赖、分支、是否 latest | [README.md](README.md)「开工与测试前的核对」 |
 
 ## 本仓特有规则
