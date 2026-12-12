@@ -42,6 +42,8 @@ class LintCase(unittest.TestCase):
         for name in ('lint', 'git-hooks', 'format'):
             shutil.copytree(PUB / name, self.tools / name,
                             ignore=shutil.ignore_patterns('__pycache__', 'tests'))
+        (self.base / 'docs').mkdir(parents=True, exist_ok=True)
+        shutil.copy2(PUB.parent / 'docs' / 'review.md', self.base / 'docs' / 'review.md')
         self.root = self.base / 'src'
         self.root.mkdir()
         self.env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')

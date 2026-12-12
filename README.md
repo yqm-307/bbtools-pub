@@ -5,6 +5,7 @@
 | 你要做什么 | 从这里开始 |
 |---|---|
 | 查家族协作、分支自治边界、提交与审查门禁 | [家族协作与门禁](docs/collaboration.md) |
+| 查代码审查规则与编号清单（唯一真源） | [家族代码审查规则](docs/review.md) |
 | 按任务引用编码、设计或构建约束 | [四类约束](#四类约束) |
 | 查角色提示词或工作流 | [角色提示词与工作流](#角色提示词与工作流) |
 | QA 为一次 C++ 改动选择聚焦用例 | [用改动影响简报选测](docs/cpp/build-and-test.md#用改动影响简报选测) |
@@ -18,7 +19,7 @@
 1. 根 `README.md` 指向本仓家族特有规范与工具入口；通用部分指向 `third-party/bbt-agent-toolkit/AGENTS.md`、`standards/` 与 `agents/`。
 2. 本仓入口只指向自己目录中的文件。
 3. 同一规则只留一个完整正文，其他地方用短句说明适用层级，不复制整段。
-4. 下游仓引用上游时指向上游根路由（消费仓引 `third-party/bbtools-pub/README.md`），不固定上游内部的职责目录；上游内部路径变动只改上游根路由。例外：上游声明为稳定入口的路径（如 `tools/`、`docs/cpp/`、`docs/collaboration.md`）可直接引用。
+4. 下游仓引用上游时指向上游根路由（消费仓引 `third-party/bbtools-pub/README.md`），不固定上游内部的职责目录；上游内部路径变动只改上游根路由。例外：上游声明为稳定入口的路径（如 `tools/`、`docs/cpp/`、`docs/collaboration.md`、`docs/review.md`）可直接引用。
 
 ## 开工与测试前的核对
 
@@ -67,7 +68,7 @@
 - [C/C++ 格式化工具](tools/format/README.md)：按目标仓格式配置检查暂存区或全仓，也可格式化改动文件；初次使用建议先用 `--check`，不改源码和暂存区。
 - [文档检查](tools/check-docs/README.md) 通过 toolkit 检查本地链接，并应用 bbtools 家族的文档命名和 README 长度约定。
 - [改动影响简报](tools/change-impact/README.md)：查 QA 入口参数、家族预设和退出码。
-- [可组合 lint：快速接入](tools/lint/README.md#快速接入)：用一条命令只读扫描 C/C++，也能用于非 bbtools 仓库；规则与 Git hook 按需启用。
+- [可组合 lint：快速接入](tools/lint/README.md#快速接入)：用一条命令只读扫描 C/C++，也能用于非 bbtools 仓库；规则与 Git hook 按需启用；变更范围的审查候选预筛入口见 `tools/lint/review_prep.py`（含可选固定版 toolkit `clang-tidy` 差异检查）。
 - [复杂度打分器](tools/complexity/README.md#环境与最短使用路径)：结构扫描、语义证据评分、基线与 ignore；从 pub 运行，`--root` 指向目标仓；用于 Review 辅助，不作为门禁。首次运行先确认 Python 和 lizard 版本。
 - [本地 Git hooks](tools/git-hooks/README.md)：保留 commit/push 入口及旧配置兼容；规则与配置机制统一见 [lint](tools/lint/README.md)。
 

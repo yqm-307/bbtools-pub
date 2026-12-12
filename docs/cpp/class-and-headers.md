@@ -9,6 +9,7 @@
 - 头文件使用 `#pragma once`，include 按对应头、标准库、项目公共头、子模块头组织；避免依赖传递 include 让调用者“碰巧能编译”。
 - 声明与实现拆分的家族取值：非模板的非平凡实现放 `.cc`；模板实现放同目录的 `__TXxx.hpp`，由主头末尾包含；复杂实现保持类体外定义，让类体可当接口目录读。何时 header-only、何时保留编译单元按通用规范。
 - 模板实现示例：`examples/FunctionFamily.hpp`（同族函数的 Doxygen 分组，与 `comments.md` §2 对应）；类布局示例：`examples/ClassLayout.hpp` 与 `examples/ClassLayout.cc`（两文件可配对编译）。
+- **文件级语义分块与 `detail/` 聚合**：头文件按「职责说明与 include → 命名空间与前置声明 → 公共别名（`using`/`typedef`）、`enum`、常量 → 公共类声明 → `detail` 前置声明与测试接缝」固定语义分块；实现文件按「对应头与依赖头 → 文件级常量与匿名辅助函数 → 私有支撑类型 → 成员函数实现 → 测试接缝」分块。复杂 `class` 不内嵌承担状态机、生命周期或独立职责的辅助 `struct`；模块内非核心辅助 `struct` 聚入同模块 `detail/` 支撑头（或 `detail/*Utils.{hpp,cc}`），让核心类头一眼可读，不机械一 `struct` 一文件。
 
 ## 2 类的声明布局
 

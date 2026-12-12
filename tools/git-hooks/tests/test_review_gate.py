@@ -402,6 +402,12 @@ class ReviewGateTest(unittest.TestCase):
         self.assertIn("模板实现", rules)
         self.assertIn("struct 和 class", rules)
         self.assertIn("位置—条件—依据—影响—最小修法", rules)
+        self.assertEqual(
+            set().union(*review_gate.LANE_RULE_IDS.values()),
+            set(review_gate.REVIEW_RULE_IDS),
+        )
+        for new_id in ("R-208", "R-209", "R-408", "R-409"):
+            self.assertIn(new_id, rule_ids)
 
     def test_lane_prompts_scope_the_rule_sections(self):
         lane = next(item for item in review_gate.REVIEW_LANES if item["id"] == "mechanical")
@@ -410,8 +416,13 @@ class ReviewGateTest(unittest.TestCase):
 
         self.assertIn("### R-202 非模板实现与声明分离", rules)
         self.assertIn("### R-301 名称表达行为、单位和方向", rules)
+        self.assertIn("## 3. 命名、头文件和可读性", rules)
         self.assertNotIn("### R-401 每个跨边界对象都有明确 owner", rules)
         self.assertNotIn("### R-601 错误只在改变结果的层处理", rules)
+        contract_lane = next(item for item in review_gate.REVIEW_LANES if item["id"] == "contract")
+        contract_rules = review_gate.rules_text(Path("/tmp/does-not-exist"), contract_lane)
+        self.assertIn("### R-209 单实体唯一性", contract_rules)
+        self.assertNotIn("## 3. 命名、头文件和可读性", contract_rules)
         self.assertIn("禁止调用 `exec`、`bash`、`sh`、shell", prompt)
 
     def test_document_changes_use_one_active_lane(self):

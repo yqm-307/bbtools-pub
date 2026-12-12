@@ -23,6 +23,8 @@ class HooksTest(unittest.TestCase):
         shutil.copytree(SOURCE.parent / 'lint', self.tools.parent / 'lint', ignore=shutil.ignore_patterns('__pycache__'))
         shutil.copytree(SOURCE.parent / 'format', self.tools.parent / 'format',
                         ignore=shutil.ignore_patterns('__pycache__', 'tests'))
+        (self.root / 'docs').mkdir(parents=True, exist_ok=True)
+        shutil.copy2(SOURCE.parents[1] / 'docs' / 'review.md', self.root / 'docs' / 'review.md')
         self.env = dict(os.environ, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
         for key in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR'):
             self.env.pop(key, None)
