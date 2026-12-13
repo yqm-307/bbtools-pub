@@ -406,7 +406,7 @@ class ReviewGateTest(unittest.TestCase):
             set().union(*review_gate.LANE_RULE_IDS.values()),
             set(review_gate.REVIEW_RULE_IDS),
         )
-        for new_id in ("R-208", "R-209", "R-408", "R-409"):
+        for new_id in ("R-106", "R-208", "R-209", "R-408", "R-409", "R-410", "R-606"):
             self.assertIn(new_id, rule_ids)
 
     def test_lane_prompts_scope_the_rule_sections(self):
@@ -421,8 +421,23 @@ class ReviewGateTest(unittest.TestCase):
         self.assertNotIn("### R-601 错误只在改变结果的层处理", rules)
         contract_lane = next(item for item in review_gate.REVIEW_LANES if item["id"] == "contract")
         contract_rules = review_gate.rules_text(Path("/tmp/does-not-exist"), contract_lane)
+        self.assertIn("### R-106 禁止用运行时拒参的统一选项对象伪装能力一致", contract_rules)
         self.assertIn("### R-209 单实体唯一性", contract_rules)
         self.assertNotIn("## 3. 命名、头文件和可读性", contract_rules)
+        expected_owners = {
+            "R-106": "contract",
+            "R-410": "lifecycle",
+            "R-606": "behavior",
+        }
+        for item in review_gate.REVIEW_LANES:
+            rendered = review_gate.rules_text(Path("/tmp/does-not-exist"), item)
+            rendered_ids = set(re.findall(r"^### (R-\d{3}) ", rendered, re.MULTILINE))
+            self.assertEqual(rendered_ids, review_gate.LANE_RULE_IDS[item["id"]])
+            for rule_id, owner in expected_owners.items():
+                if item["id"] == owner:
+                    self.assertIn(f"### {rule_id} ", rendered)
+                else:
+                    self.assertNotIn(f"### {rule_id} ", rendered)
         self.assertIn("禁止调用 `exec`、`bash`、`sh`、shell", prompt)
 
     def test_document_changes_use_one_active_lane(self):
