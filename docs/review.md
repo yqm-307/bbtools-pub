@@ -90,6 +90,16 @@ finding 应指出实际差异、适用条件和证据位置。没有固定对象
 
 来源：toolkit `standards/general/taste/03-interfaces-and-contracts.md` 的 `evolution`。
 
+### R-106 禁止用运行时拒参的统一选项对象伪装能力一致
+
+设计跨模块统一参数或选项对象时，检查各实现是否真的支持其中的能力组合。若多数实现只能在运行时以 `InvalidArgument` / `InvalidContext` 拒绝本类型并不支持的字段、模式或等待能力（区别于单次调用传入非法参数值或非法执行域的常规校验），不得继续用单一“假统一”选项对象掩盖能力差异，应按能力拆分为独立方法，让编译期类型签名直接表达支持矩阵；确实无该能力的类型不得暴露对应入口或等待选项。
+
+反例是 13 个公开类型都接受同一个 `Close(CloseOptions{mode, wait_release, deadline})` 签名，但单连接、管道与底层引擎在运行时互相拒绝 `Graceful`、`wait_release` 或不同执行域，调用方只能靠翻文档试错。正例是涉关闭类型提供非阻塞 `Close`（协议层可带可选 `reason`），仅需要业务排空或自有线程 join 等等待职责的类型额外暴露带显式有限 `Deadline` 的 `Shutdown(deadline, reason = {})`，并用编译期 `static_assert` 守住禁露集合。
+
+finding 须指出统一选项类型、在运行时拒参的实现清单、调用方因此丢失的编译期约束，以及按能力拆分后的最小接口形态。
+
+来源：`bbtools-infra` `docs/decisions/0030-split-close-and-shutdown.md`、`tests/Test_close_public_surface.cc`。
+
 ## 2. 文件、类型和抽象
 
 ### R-201 文件表达一个可定位的职责
@@ -359,7 +369,7 @@ bbt_co_async(Result) Run() {
 
 凡可能挂起当前协程的公开或跨模块操作，返回类型必须携带 `bbt_co_async(T)` 异步契约并由调用方配对 `bbt_co_await`（或显式 `bbt_co_fire`）。禁止普通返回类型在实现内部偷偷挂起，也禁止函数体内出现 `bbt_co_await` 而函数声明非 `bbt_co_async`。
 
-语义分诊必须查清实际挂起路径、执行域与兼容契约，不把命名命中当结论：例如即发即弃的 `AsyncWrite` 若不挂起等待完成则不判缺失 `async`；带选项的 `Close(CloseOptions)` 须区分非等待封口与等待排空模式；`bbtco` 顶层协程 lambda 与 `bbtco_main` 作为协程根入口豁免。
+语义分诊必须查清实际挂起路径、执行域与兼容契约，不把命名命中当结论：例如即发即弃的 `AsyncWrite` 若不挂起等待完成则不判缺失 `async`；非阻塞封口 `Close` 与可能挂起排空的 `Shutdown`（或历史带选项兼容关闭入口）须按实际分支区分是否挂起等待；`bbtco` 顶层协程 lambda 与 `bbtco_main` 作为协程根入口豁免。
 
 反例是 `ReadResponse` 内部调用可挂起读操作却返回普通值，或 `SendBody` 函数体内写了 `bbt_co_await` 却未以 `bbt_co_async` 声明。finding 须给出调用链、挂起锚点、是否属于非挂起 fire 语义及最小契约修法。
 
@@ -372,6 +382,16 @@ bbt_co_async(Result) Run() {
 只在协程运行时内使用的对象须显式遵守 `Co*` 命名与 `CoRuntimeOnly` 执行域约束；协程路径严禁使用阻塞工作线程的原生调用（如 `std::this_thread::sleep_for`、`::sleep`、`::usleep` 或持 `std::mutex` 跨挂起点），应改用 `bbtco_sleep` 与 `CoMutex` 等 `co_sync` 组件，原生阻塞操作只收敛在 `infra` / `runtime` 底层边界。
 
 来源：pub `docs/cpp/coroutine.md` §1/§3，`bbtools-coroutine` `SyntaxMacro.hpp`。
+
+### R-410 物理回收归顶层宿主，禁止跨层透传底层物理状态
+
+检查底层传输/执行层是否为了给上层或单测提供“调用结束即 0 fd 残留”的保底，而在公开接口中透传底层物理释放查询、监听停机查询、物理拨号预留或跨层轮询状态机。底层库只负责本层 I/O、连接与宿主引擎启停；物理资源回收必须收口到拥有资源与事件循环的顶层宿主退出点（如 `Engine::Run()` 返回 `Stopped` 或独立线程 owner 的 `Shutdown()` join），不得让无权拥有执行域的上层模块代管或观测底层物理回收。
+
+新增跨层生命周期状态或保底机制前，先对照主流网络库（如 Boost.Asio / Go `net/http`）核对职责边界：该状态若本应由顶层宿主或调用方编排，就不应塞进底层公开面。反例是在连接与接纳接口公开 `IsReleased()`、`AcceptingStopped()`、`PhysicalDialReservation` 并让每个上层池维护 `Retiring` 僵尸表与 50ms 物理回收轮询。正例是底层只留 `Close` / `Shutdown` 与宿主退出收口，连接与监听的内部回收标记只供 owner 内部去重使用。
+
+finding 须列出被透传的物理状态符号、跨越的所有权边界、引发的竞态或状态膨胀成本，以及收口回顶层宿主的最小改法。
+
+来源：`bbtools-infra` `docs/decisions/0030-split-close-and-shutdown.md`、`docs/architecture/close-options-contract.md`。
 
 ## 5. 控制流、宏和行为保持
 
@@ -423,6 +443,16 @@ return ready && handler->write_checked.load() &&
 ### R-605 警告和验证缺口不能伪装成通过
 
 编译警告、覆盖不完整、环境缺失、测试跳过、工具错误和未运行的命令分别报告。不能把 WARN 说成 PASS，把 SKIP 说成通过，也不能用 stub、放宽断言或跳过失败路径制造全绿。
+
+### R-606 测试分层且禁止测试需求反噬公开 API
+
+区分模块级逻辑断言与宿主级物理断言的归属。模块单测应断言本层公开契约（封口后拒新、逻辑配额归还、在途业务排空或首因固定）；底层 fd、socket、连接表或线程零泄漏断言应放在真正拥有资源的顶层宿主用例中，在宿主完成收口后读取计数。
+
+禁止为了在模块单测里写出“调用返回当刻即 0 残留”的断言，反过来向底层公开头文件新增物理回收查询、预留句柄或中间态状态机。确需固定并发竞态时序或观测内部状态时，测试探针必须收敛在内部 `detail/*TestAccess`（或受控内部 hook），不得进入公开消费面。反例是为在连接池单测中于 `Close()` 返回瞬间断言 `fd == 0` 而给 `IConnection` 公开 `IsReleased()`；正例是模块单测只断言拒新、借用归还与业务排空，零 fd / 零连接断言放在宿主 `Engine::Run()` 返回 `Stopped` 后，竞态屏障收敛在 `detail/*TestAccess`。
+
+finding 须指出为测试引入的公开符号或放错层级的物理断言、它污染的公开头文件位置，以及迁至宿主收口点或 `detail/*TestAccess` 的最小修法。
+
+来源：`bbtools-infra` `docs/conventions.md` §6、`tests/README.md`。
 
 ## 7. 审查规则本身
 
