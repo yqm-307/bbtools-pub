@@ -164,7 +164,7 @@ char explicit_assignment_call() {
 BATCH_FILES = {'b01-push-back.cpp': B01, 'b22-view-append.cpp': B22,
                **POP_FILES, **STORAGE_FILES, **STRING_FILES,
                'vector-shared-use.cpp': SHARED_USE,
-               'vector-controls-p5.cpp': VECTOR_CONTROLS, 'string-controls-p5.cpp': STRING_CONTROLS}
+               'vector-batch-controls.cpp': VECTOR_CONTROLS, 'string-mutation-controls.cpp': STRING_CONTROLS}
 CHAINS = {
     VECTOR_KEY: {'b01-push-back.cpp': VECTOR_CHAINS['b01-push-back.cpp']},
     VIEW_KEY: VIEW_CHAINS,

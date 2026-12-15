@@ -1,4 +1,8 @@
-"""Independent QA for the b22 string_view trial migration (pilot plan §2/§3.2)."""
+"""Check local string_view behavior with real clangd; C++ fixtures are never run.
+
+The local b22 case follows Safe C commit 19a12260d5981746c9125b0f1b85d2a18f81db62.
+Its result does not establish whether the original sample produces a diagnostic.
+"""
 
 import json
 import unittest

@@ -47,6 +47,12 @@ V03–V05 只跟踪局部 `std::vector` 的直接左值引用，不含 `vector<b
 
 `--format json` 在有指导的键命中时附加可选顶层 `guidance`。通过 `guidance[findings[i].key]` 查 `title`、`why`、`bad_example`、`solutions`（每项含 `intent`、`advice`、`example`）和 `caveats`。无指导时按原 `message` 展示。逐条事实仍在 `findings[i].facts`；指导不参与指纹、统计或覆盖计算。
 
+### 如何验证借用规则和修复示例
+
+部分用例取自 [Safe C 的 C++ 样例](https://github.com/safe-c-project/safe-c/tree/19a12260d5981746c9125b0f1b85d2a18f81db62/clang/utils/safe-cxx/spike)。用 `std::vector` 替代 `ownvec` 时，测试只验证本地样例中的借用关系，不能据此声称检出了上游原件。
+
+修改修复指导时，从实际报告提取错误示例和全部推荐示例，分别做 C++17 语法检查，再用匹配的编译数据库复扫，不执行示例。错误示例须命中对应规则；推荐示例须完整解析且无候选。回归用例见[借用指导测试](../tests/test_design_borrow_guidance.py)和[迭代器、智能指针及缓冲区测试](../tests/test_design_safety_remaining.py)。
+
 ## 适用范围
 
 设计检查适合以下评审输入

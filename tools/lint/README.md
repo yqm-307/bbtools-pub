@@ -66,7 +66,7 @@ hook 的 C++ 候选规则默认扫描本次改动文件的完整内容：commit 
 
 从 [config.example.toml](config.example.toml) 复制注释中的 `[design]` 段到独立审查配置，填写项目自己的头边界、目标、禁边及迁移契约。要共用 `[scope]`、`[rules]`、`[[retired]]` 等设置，可把现有配置复制到审查文件再追加该段；不要把 `[design]` 写进供旧 hook 调用的自动发现配置。
 
-检查键、报告状态、扩展方式和当前边界见 [设计检查使用说明](docs/design-checks.md)。借用样板与对照见 [Safe C++ 规则迁移](docs/safe-cxx-migration.md)。
+检查键、报告状态、扩展方式和当前边界见 [设计检查使用说明](docs/design-checks.md)。
 
 `--toolkit-root` 只替换词法扫描和测量引擎，不切换上述规则。采用独立 toolkit 的项目可传 `--toolkit-root /path/to/trusted/toolkit`，要求其包含 `tools/lint/core/{source_scan,design_measure}.py` 和支持 `config_load(path, preset=...)` 的 `tools/complexity`。只使用项目固定的可信工具检出，不从被扫描目录发现引擎。R2 仍以 pub 的复杂度预设为基础，项目配置只覆盖显式字段；不提供 toolkit 路径时保留原入口。
 

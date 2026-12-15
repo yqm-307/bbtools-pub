@@ -12,7 +12,7 @@ from test_design_vector_append import ALL_CHECKS, APPEND_CHECKS, APPEND_FILES
 from test_design_vector_borrow import BorrowFixture, G17, invariant_report
 
 
-# Reuse the P5 inputs rather than testing guidance against its own example text.
+# Reuse independent borrow-check inputs rather than the guidance's own example text.
 HITS = dict(zip(CHECKS, (
     'b01-push-back.cpp', 'b22-view-append.cpp', 'b06-pop-back.cpp',
     'owner-02-ref-across-resize.cpp', 'string-assign.cpp',
@@ -53,7 +53,7 @@ class BorrowGuidanceAcceptance(BorrowFixture):
             self.assertRegex(value, r'[A-Za-z]')
 
     def guides(self, report, lang):
-        self.assertIn('guidance', report, 'findings must have associated P5.1 guidance')
+        self.assertIn('guidance', report, 'findings must have associated guidance')
         guides = report['guidance']
         self.assertIsInstance(guides, dict)
         self.assertEqual(set(guides), {row['key'] for row in report['findings']})

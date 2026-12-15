@@ -124,7 +124,7 @@ def print_guidance(guide, chinese):
     print(('  注意：' if chinese else '  Note: ') + guide['caveats'])
 
 
-def print_diagnostics(report, ctx, chinese=False):
+def print_diagnostics(report, ctx, chinese):
     @lru_cache(maxsize=8)
     def lines_for(path, history):
         text = ctx.history.text(path) if history else ctx.sources.get(path, '')

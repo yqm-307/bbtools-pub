@@ -1,7 +1,7 @@
-"""Safe C++ pilot: real clangd, no execution of the C++ fixtures.
+"""Vector borrow checks with real clangd; C++ fixtures are never run.
 
-The b01/g17 equivalents follow Safe C commit 19a12260d5981746c9125b0f1b85d2a18f81db62.
-The local contract is in the pilot plan §2 and §3.2, not the upstream compiler's verdict.
+Local b01/g17 controls follow Safe C commit 19a12260d5981746c9125b0f1b85d2a18f81db62.
+These checks test local behavior, not whether the original samples produce diagnostics.
 """
 
 import json
