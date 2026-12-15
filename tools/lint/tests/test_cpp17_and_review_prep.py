@@ -96,6 +96,27 @@ class AwaitInNonAsyncTest(LintCase):
         )
         self.assertEqual(rows, [])
 
+    def test_allows_annotation_marker_and_still_catches_unmarked(self):
+        rows = self.scan_rule(
+            'bbt_co_async Result SendBody(Conn& conn) {\n'
+            '  return bbt_co_await conn.CoWrite(buf);\n'
+            '}\n'
+            'template <class T>\n'
+            'bbt_co_async std::optional<T> Load(T value) {\n'
+            '  return bbt_co_await Fetch(value);\n'
+            '}\n'
+            'bbt_co_async result<void> Client::Connect() const {\n'
+            '  return bbt_co_await DoConnect();\n'
+            '}\n'
+            'Result MissingMarker(Conn& conn) {\n'
+            '  return bbt_co_await conn.CoWrite(buf);\n'
+            '}\n'
+        )
+        self.assertEqual(
+            [(r['line'], r['symbol']) for r in rows],
+            [(12, 'MissingMarker')],
+        )
+
     def test_suppression_comment_and_string_ignored(self):
         rows = self.scan_rule(
             'void Legacy() {\n'
