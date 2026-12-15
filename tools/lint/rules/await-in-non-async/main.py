@@ -11,7 +11,7 @@ import scanner
 
 RULE = 'await-in-non-async'
 AWAIT_RE = re.compile(r'\bbbt_co_await\b')
-ASYNC_DECL_RE = re.compile(r'\b(?:bbt_co_async\s*\(|AsyncOperation\s*<)')
+ASYNC_DECL_RE = re.compile(r'\b(?:bbt_co_async\b|AsyncOperation\s*<)')
 CONTROL_BEFORE_PAREN_RE = re.compile(r'(?:^|[\s;{}])(?:if|for|while|switch|catch)(?:\s+constexpr)?\s*$')
 CONTROL_PLAIN_RE = re.compile(r'(?:^|[\s;{}])(?:else|try|do)\s*$')
 MACRO_LAMBDA_RE = re.compile(r'\b(?:bbtco_ref|bbtco_defer)\s*$')
@@ -405,7 +405,7 @@ def check(source, options):
                 break
             yield (
                 line,
-                f'{fn_name}: 函数体内使用 bbt_co_await 但声明未返回 bbt_co_async(...)；请改为 bbt_co_async 声明或核对挂起边界（R-408）',
+                f'{fn_name}: 函数体内使用 bbt_co_await 但声明未标记 bbt_co_async；请改为 bbt_co_async 声明或核对挂起边界（R-408）',
                 fn_name,
             )
             break
