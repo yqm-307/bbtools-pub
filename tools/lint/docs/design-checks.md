@@ -2,6 +2,51 @@
 
 这份文档说明 `tools/lint/lint.py --design` 的使用契约。设计检查用于把可观察的代码事实整理成可复核的评审线索。它只生成报告，不修改源码，不默认阻断提交，也不接入 hook 或 CI。
 
+## 局部借用失效（显式启用）
+
+先按 [设计检查入口](../README.md#设计检查显式启用只报告) 初始化固定的 toolkit。pub 保留原配置、键和只报告协议，不会加载新版协程插件。编译命令必须包含恰好一个与条目 `file` 对应的源文件参数；缺失或重复会报告缺口，其他有效编译单元的候选仍保留。
+
+```toml
+[design]
+cdb = "build/compile_commands.json"
+rules = ["design.vector-borrow-invalidation"]
+```
+
+从 pub 根运行 `python3 -B tools/lint/lint.py --root "$ROOT" --config "$CFG" --design --check B01 --lang zh --format diagnostic`。`--check` 只筛选已启用项。改用 `--format json` 可核对 owner、borrow、change、use 四处位置。
+
+B01 跟踪局部 `std::vector`（不含 `vector<bool>`）经下标或 `front()` 取得的引用。嵌套容器的内层引用也可能因外层容器变更而失效。对同一容器 `push_back` 后仍使用旧引用时提示：可以先复制值，或修改后重新取引用。即使 `reserve` 足够也提示；这是保守策略，不证明发生了重分配。仅覆盖函数内顺序语句和直接词法块，复杂别名及跨函数传播不在证明范围。缺编译命令或相关控制流无法判定时看 `uncovered`（退出 2），只有候选时退出 0。
+
+在上述 rules 中追加 `"design.string-view-invalidation"`，用 `--check B01 --check B22` 查看两项。未传 `--check` 时还会列出其他禁用项，导致 `coverage.complete=false`；请区分 `disabled` 与 `missing_inputs`。
+
+B22 跟踪 `std::string_view sv = s` 后原 `std::string` 经 `+=` 追加再读 `sv` 的情况。需要保留旧内容时先复制字符串，否则在修改后新建视图。普通 `sv = …` 终止旧关联并标记 `BORROW_FLOW`，不推断新来源，不识别显式 `sv.operator=(…)`。
+
+以下各项独立选用，不改变 B01、B22 的启用范围。将所需完整键加入 `design.rules`，可重复传 `--check` 筛选。新项的 `facts.operation` 标出本项识别到的首次修改。
+
+| 键（筛选别名） | 直接借用 | 同一对象上的修改 |
+|---|---|---|
+| `design.vector-pop-borrow`（B06） | vector 的 `back()` 引用 | `pop_back()` |
+| `design.vector-storage-borrow`（V02） | vector 下标、`front()` 或 `back()` 引用 | `resize`、`reserve`、`clear` |
+| `design.string-storage-borrow`（S19） | 从局部 string 取得的 string_view | `=`、`assign`、`append`、`push_back`、`clear`、`resize`、`reserve` |
+| `design.vector-emplace-borrow`（V03） | vector 下标、`front()`、`back()` 或 `at()` 引用 | `emplace_back` |
+| `design.vector-emplace-result-borrow`（V04） | C++17 起 `emplace_back()` 返回的元素引用 | 后续 `push_back`、`emplace_back` |
+| `design.vector-push-borrow`（V05） | vector 的 `back()` 或 `at()` 引用 | `push_back` |
+| `design.vector-iterator-borrow`（I01） | 非 bool 元素 vector 的 `begin()` / `cbegin()` 迭代器 | `push_back`、`emplace_back`、`clear`、`reserve`、`resize`、`erase` |
+| `design.unique-reset-borrow`（U01） | 局部 `unique_ptr` 的 `get()` 裸指针或解引用取得的左值引用 | `reset` |
+
+I01 不推算容量或擦除位置。U01 不把复制所指对象视作借用。迭代器或裸指针普通赋值会中止旧关联并标记 `BORROW_FLOW`；写入引用所指对象不是重绑。
+
+另可启用 `design.buffer-length-origin`（L01）：标准窄字符输出流调用 `out.write(a.data(), b.size())` 时，若 `a`、`b` 是两个不同的局部 `std::string`，显示数据参数、长度参数和调用位置（`buffer`、`length`、`use`）。可能读过界，也可能截断或是有意写前缀。不推算具体长度，不覆盖别名、算术、自定义接口或 POSIX `write`。
+
+V03–V05 只跟踪局部 `std::vector` 的直接左值引用，不含 `vector<bool>`。若要继续访问原末元素，在追加前记录它的下标；追加后重新调用 `back()` 得到的是新元素。V04 中返回引用的调用建立借用，不是该引用的失效点。
+
+只报告修改后实际使用的旧借用。`reserve` 不一定改变容量，`resize` 不一定销毁被引用的元素；提示只表示需要核对。清空或移除后不能直接重取已删除的元素。不同检查各自报告，连续多种修改可能在同一使用点产生不同键的提示。
+
+### 如何阅读修复指导
+
+`--design --lang zh` 默认显示详细诊断。借用检查每处都显示原文件内的所有者、借用、修改和使用；同一行的角色合并。每键首次命中另列原因、错误示例、按意图选择的建议及限制。示例是独立的 C++17 函数体，不是源文件补丁。多操作规则只用一个代表操作演示，实际修改以当前证据为准。`--lang en` 或省略语言时指导正文为英文；`--format text` 只保留简短诊断。
+
+`--format json` 在有指导的键命中时附加可选顶层 `guidance`。通过 `guidance[findings[i].key]` 查 `title`、`why`、`bad_example`、`solutions`（每项含 `intent`、`advice`、`example`）和 `caveats`。无指导时按原 `message` 展示。逐条事实仍在 `findings[i].facts`；指导不参与指纹、统计或覆盖计算。
+
 ## 适用范围
 
 设计检查适合以下评审输入
@@ -285,7 +330,7 @@ CHECKS = [Check("example-marker", "explicit-review-marker", "clue", check)]
 
 `result.gap()` 或 `result.add(..., missing=...)` 使用未登记的特殊码会返回工具错误。共用的 `NO_AST`、`NO_INDEX`、`NO_BUILD_DB`、`NO_TARGET_GRAPH`、`NO_BOUNDARY_DECL`、`NO_CONTRACT`、`NO_BASELINE`、`NO_HISTORY` 和 `NO_BEHAVIOR_HARNESS` 不需要在每个检查中重复登记。
 
-当前的运行时注册已经按检查模块自动发现。每个模块导出一个 `CHECKS` 列表，列表中的 `Check` 保存稳定键、判定类、处理函数、配置字段和缺输入码。新增检查的运行时接入只需要增加一个设计规则模块并在其中注册 `Check`，不需要修改统一入口或调度器。映射、测试样例和使用说明仍需同步维护，它们分别承担来源契约、独立预期和使用者文档的职责。
+pub 在固定的通用包之外自动发现家族规则模块。每个模块导出一个 `CHECKS` 列表，列表中的 `Check` 保存稳定键、判定类、处理函数、配置字段和缺输入码。新增检查的运行时接入只需要增加一个设计规则模块并在其中注册 `Check`，不需要修改统一入口或调度器。映射、测试样例和使用说明仍需同步维护，它们分别承担来源契约、独立预期和使用者文档的职责。
 
 这套结构保留了模块边界，也让注册表可以在启动时检查重复键、未知缺输入码和无效配置。后续如果检查数量继续增长，可以把 `Check` 元数据抽成一个稳定目录，生成检查清单和配置提示；这属于收敛重复登记的演进，不改变检查函数只消费输入事实的方向。
 
@@ -300,7 +345,7 @@ CHECKS = [Check("example-marker", "explicit-review-marker", "clue", check)]
 3. 历史检查、报告状态、缺输入码、指纹和 CLI 配置保持语言无关。
 4. 后端无法提供某项事实时，规则返回明确的 `uncovered` 或 `manual_pending`，并带原因码。
 
-现有 `core/cpp.py` 和 `core/design_ast.py` 属于 C++ 后端。clangd、`compile_commands.json`、C++ include 语义和当前词法模型都应留在后端适配层。Rust、Python 或其他语言接入时，各自提供事实后端，不把语言判断塞进统一调度器。
+pub 的 `core/cpp.py` 和 [toolkit 的 AST 适配器](../../../third-party/bbt-agent-toolkit/tools/lint/core/design_ast.py) 属于 C++ 后端。clangd、`compile_commands.json`、C++ include 语义和当前词法模型都应留在后端适配层。Rust、Python 或其他语言接入时，各自提供事实后端，不把语言判断塞进统一调度器。
 
 第一阶段只需要稳定这条内部接缝，不需要先建设通用插件市场或完整跨语言规则平台。等第二种语言有真实检查需求时，再为后端定义接口、能力声明和对应 fixture。没有后端能力的检查应保持可见的未覆盖状态，不能用零命中代替兼容。
 

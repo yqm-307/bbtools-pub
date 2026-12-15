@@ -92,7 +92,39 @@ def print_frame(lines, primary, related):
         print('    其他证据行：' + ', '.join(map(str, marks[len(shown):])))
 
 
-def print_diagnostics(report, ctx):
+def print_safety_sites(lines, facts, chinese):
+    if 'buffer' in facts:
+        keys = ('buffer', 'length', 'use')
+        labels = ('缓冲区', '长度', '使用') if chinese else keys
+    else:
+        keys = ('owner', 'borrow', 'change', 'use')
+        labels = ('所有者', '借用', '修改', '使用') if chinese else keys
+    sites = {}
+    for role, label in zip(keys, labels):
+        sites.setdefault(facts[role]['line'], []).append(label)
+    width = len(str(max(sites)))
+    for n, roles in sorted(sites.items()):
+        mark = '>' if n == facts['use']['line'] else '+'
+        source = lines[n - 1].expandtabs(4) if 1 <= n <= len(lines) else ('源码不可用' if chinese else 'source unavailable')
+        print(f"{mark} {n:{width}} | {one_line(source)}  ← {' / '.join(roles)}")
+
+
+def print_guidance(guide, chinese):
+    def example(code):
+        for line in code.splitlines():
+            print('    ' + one_line(line))
+
+    print('  ' + guide['title'])
+    print(('  原因：' if chinese else '  Why: ') + guide['why'])
+    print('  错误示例：' if chinese else '  Bad example:')
+    example(guide['bad_example'])
+    for fix in guide['solutions']:
+        print(('  建议：' if chinese else '  Fix: ') + fix['intent'] + ' — ' + fix['advice'])
+        example(fix['example'])
+    print(('  注意：' if chinese else '  Note: ') + guide['caveats'])
+
+
+def print_diagnostics(report, ctx, chinese=False):
     @lru_cache(maxsize=8)
     def lines_for(path, history):
         text = ctx.history.text(path) if history else ctx.sources.get(path, '')
@@ -103,11 +135,19 @@ def print_diagnostics(report, ctx):
     print(f"设计检查：{coverage['files_scanned']} 个源码文件，{len(coverage['tus'])} 个已解析编译单元；{len(rows)} 条诊断"
           f"（候选 {counts['candidate']}，人工复核 {counts['manual_pending']}，违反契约 {counts['violation']}）。")
     print('> 命中行；+ 关联证据行。标记不表示要删除或修改该行。')
+    guides = report.get('guidance', {})
+    pending = guides.copy()
     for row in rows:
         reason, related = explain(row)
         print(f"\n{one_line(row['file'])}:{row['line']}: {LABELS.get(row['status'], row['status'])} [{one_line(row['key'])}] {one_line(row['symbol'])}")
         print('  ' + one_line(reason))
-        print_frame(lines_for(row['file'], row['source_ref'] in HISTORY_CHECKS), row['line'], related)
+        lines = lines_for(row['file'], row['source_ref'] in HISTORY_CHECKS)
+        if row['key'] in guides and 'use' in row['facts']:
+            print_safety_sites(lines, row['facts'], chinese)
+        else:
+            print_frame(lines, row['line'], related)
+        if guide := pending.pop(row['key'], None):
+            print_guidance(guide, chinese)
         if row['missing']:
             print('  证据限制：' + ', '.join(map(one_line, row['missing'])))
 

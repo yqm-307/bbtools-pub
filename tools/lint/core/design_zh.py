@@ -39,5 +39,4 @@ def finding_message(row):
     if slug == 'test-seam-in-production' and row['status'] == 'violation':
         return '生产目标 {facts[target]} 声明了配置明确禁止的函数 {symbol}。'.format_map(row)
     template = MESSAGES.get(slug)
-    # Trusted extension rules without a translation retain their own message verbatim.
-    return template.format_map(row) if template else row['message']
+    return template.format_map(row) if template else None

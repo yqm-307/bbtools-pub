@@ -1,8 +1,10 @@
 """Shared harness: temporary source trees for lint.py and owned Git repos for hooks.
 
 Tests copy the tools tree into each temp dir so extension tests can add rule
-directories without touching the real checkout. Nothing here installs hooks,
-writes Git config outside the owned repo, or contacts a remote.
+directories without touching the real checkout. Design scans also need the
+toolkit lint core and rules at the copied entry's fixed dependency path.
+Nothing here installs hooks, writes Git config outside the owned repo, or
+contacts a remote.
 """
 import json
 import os
@@ -16,6 +18,7 @@ import unittest
 SOURCE = Path(__file__).resolve().parents[1]  # tools/lint
 WORKTREE = SOURCE.parents[1]                  # repo checkout root
 PUB = SOURCE.parent                           # tools/
+TOOLKIT_PATH = Path('third-party/bbt-agent-toolkit')
 
 
 def lint_entry(tools):
@@ -42,6 +45,13 @@ class LintCase(unittest.TestCase):
         for name in ('lint', 'git-hooks', 'format'):
             shutil.copytree(PUB / name, self.tools / name,
                             ignore=shutil.ignore_patterns('__pycache__', 'tests'))
+        self.toolkit_root = self.base / TOOLKIT_PATH
+        for name in ('core', 'rules'):
+            lint_path = Path('tools/lint') / name
+            shutil.copytree(WORKTREE / TOOLKIT_PATH / lint_path,
+                            self.toolkit_root / lint_path,
+                            ignore=shutil.ignore_patterns('tests', '__pycache__',
+                                                          '.pytest_cache', '*.py[co]'))
         (self.base / 'docs').mkdir(parents=True, exist_ok=True)
         shutil.copy2(PUB.parent / 'docs' / 'review.md', self.base / 'docs' / 'review.md')
         self.root = self.base / 'src'

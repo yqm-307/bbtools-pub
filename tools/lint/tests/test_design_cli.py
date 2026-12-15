@@ -8,7 +8,7 @@ import re
 import sys
 import unittest
 
-from _support import LintCase, config_text
+from _support import LintCase, TOOLKIT_PATH, config_text
 from design_fixtures import DesignCase, DesignGitCase
 
 
@@ -177,6 +177,28 @@ class DesignScoping(DesignCase):
 
 
 class DesignExitCodes(DesignCase):
+    def test_missing_fixed_toolkit_does_not_use_scanned_repo_copy(self):
+        """Only the entry-relative toolkit counts; lexical scans don't need it."""
+        decoy = self.root / TOOLKIT_PATH
+        decoy.parent.mkdir(parents=True)
+        # Even a complete copy at the scanned repo's matching path is not trusted.
+        self.toolkit_root.rename(decoy)
+
+        with self.subTest(mode='design'):
+            self.put_design_config(manual=('6.3',))
+            p = self.design_run(keys=('6.3',))
+            self.assertEqual(p.returncode, 2, (p.stdout, p.stderr))
+            self.assertIn('bbt-agent-toolkit', p.stderr)
+            self.assertRegex(p.stderr, r'(?i)missing|not found|does not exist|缺失|找不到|不存在')
+            self.assertNotIn('Traceback', p.stdout + p.stderr)
+
+        with self.subTest(mode='lexical'):
+            source = 'struct Big {\npublic:\n' + '\n'.join(f'  int f{i};' for i in range(11)) + '\n};\n'
+            self.put('a.h', source)
+            self.lint_config(config_text(scan=('T101',)))
+            report = self.scan_json()
+            self.assertEqual([row['file'] for row in self.findings(report, 'T101')], ['a.h'])
+
     def test_config_error_exit2_no_report(self):
         """§4.2/§4.4：manual 与 rules 重叠 → 配置错误 exit 2，无报告。"""
         root = self.put_tree(BAD_64)
@@ -349,13 +371,14 @@ class DefaultModeUnchanged(LintCase):
     """§4.1：不加 --design 时现有行为、规则集、输出与退出码不变。"""
 
     def test_lexical_report_untouched(self):
-        self.put('a.h', 'struct Big {\npublic:\n' + '\n'.join(f'  int f{i};' for i in range(11)) + '\n};\n')
-        self.lint_config(config_text(scan=('T101',)))
-        p = self.run_cmd(__import__('sys').executable, '-I',
-                         str(self.tools / 'lint/lint.py'),
-                         '--root', str(self.root), '--format', 'json')
-        self.assertEqual(p.returncode, 0, p.stderr)
-        rep = __import__('json').loads(p.stdout)
+        source = 'struct Big {\npublic:\n' + '\n'.join(f'  int f{i};' for i in range(11)) + '\n};\n'
+        self.put('a.h', source)
+        self.put('excluded.h', source)
+        cfg = config_text(scan=('T101',), extra='[scope]\nexclude = ["excluded.h"]\n')
+        self.lint_config(cfg)
+        rep = self.scan_json()
+        self.assertEqual([row['file'] for row in self.findings(rep, 'T101')], ['a.h'])
+        self.assertEqual(rep['coverage']['excluded_files'], ['excluded.h'])
         self.assertEqual(rep['schema_version'], 1, '现有词法 schema 不变')
         self.assertIn('lexical_candidates_not_semantic_validation',
                       rep['coverage']['mode'], '词法覆盖说明不变')
