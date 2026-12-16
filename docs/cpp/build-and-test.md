@@ -47,4 +47,23 @@ sh third-party/bbtools-pub/tools/change-impact/qa-brief.sh --base "$BASE" --head
 
 Review C++ 实现、接口或抽象变化时，可用复杂度打分器作辅助参考，不作门禁。见[评审用法与边界](../../tools/complexity/README.md#在-review-中使用)。
 
+## 4 局部条件覆盖与定向变异诊断（按需）
+
+仅在改动涉及复杂复合布尔判定（如资格、容量、门禁条件）或关闭、取消、超时、部分写等高风险边界时按需使用；用于核实测试是否真能区分行为错误，不作全仓插桩、覆盖率百分比目标或提交门禁。
+
+- **局部条件覆盖（GCC 14+）**：在独立 CMake 构建目录中仅对目标及对应测试加 `-O0 --coverage -fcondition-coverage` 编译运行（自包含单翻译单元也可用下列最小示例诊断，但直调编译器不替代第 1 节的真实 CMake 构建与测试证据）：
+
+  ```sh
+  g++ -std=c++17 -O0 --coverage -fcondition-coverage <target-and-test.cc> -o <bin>
+  ./<bin>
+  gcov --conditions --function-summaries --demangled-names <gcno-prefix-or-source>
+  ```
+
+  先看标准输出的函数级汇总 `Condition outcomes covered:`（避免测试里的 `assert` 干扰全文件百分比），再在生成的 `.gcov` 中逐行查看小写 `condition outcomes covered <k>/<n>` 与 `condition <N> not covered (true)` / `(false)` / `(true false)`，补齐缺失的真实行为用例并断言结果、状态或已处理字节数。条件覆盖不覆盖并发交错，竞态仍按 [并发测试方法](../../third-party/bbt-agent-toolkit/agents/qa/references/test-methods.md)（M9）用受控事件或屏障验证。
+- **定向局部变异**：通用方法、隔离工作区与存活分类遵循 [变异测试](../../third-party/bbt-agent-toolkit/agents/qa/references/test-methods.md)（M12）。在 bbtools C++ 仓中，可结合上述条件覆盖在隔离构建副本里仅对高风险边界做 `1–3` 个最小变异并重跑对应 CTest 聚焦用例，只补可观察行为断言，实验完毕丢弃隔离副本。
+
+正例：`ready && has_capacity` 的聚焦测试行覆盖已达 `100%`，`gcov --conditions` 标准输出显示该函数 `Condition outcomes covered:75.00% of 4`，`.gcov` 标出 `condition outcomes covered 3/4`（缺 `has_capacity` 为假）；补上「就绪但无容量」用例并断言拒绝后升至 `4/4`。
+
+反例：为刷全仓覆盖率或变异率把测试断言绑定到私有字段和调用次数，或拿 `100%` 条件覆盖证明异步取消不存在竞态。
+
 **做到什么程度算够**：新代码遵守仓库真实编译约定，所有权与线程边界可解释，公共头没有无意泄漏，依赖门禁没有被绕过，测试目标真实注册且验证范围写清。
