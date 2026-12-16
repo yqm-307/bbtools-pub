@@ -315,6 +315,20 @@ python3 -B <pub>/tools/lint/cmake_deps.py \
 - 默认退出码：`0` 表示查询完成（含存在环的只读报告），`2` 表示输入缺失、格式无效或 `--target` 不存在；显式传 `--fail-on-cycle` 时检出环返回 `1`。
 - 静态解析模式不展开 CMake 宏/函数或条件分支，精确依赖图以固定配置的 `--graphviz` 为准；高扇入本身不是缺陷，仅用于界定受影响消费者与回归范围。
 
+## 历史共变导出（`co-change` 配套）
+
+`co-change` 规则（固定 `warn/notice`，不阻断提交）消费仓库内的 `.config/co-change.json`（`schema_version = 1`）。可用 [gen_co_change.py](gen_co_change.py) 生成该导出：
+
+```sh
+python3 -B <pub>/tools/lint/gen_co_change.py \
+  --repo /path/to/repo \
+  --backend auto \
+  -o /path/to/repo/.config/co-change.json
+```
+
+- `--backend auto`（默认）在 `PATH` 存在 `gitfault` 时调用 `gitfault`，缺失时自动回退纯 Python 标准库 `git log` 统计（无需额外安装依赖）。
+- `git` 后端默认跳过 merge、超过 `--max-files-per-commit`（默认 `20`）的大提交、纯重命名（`R100`）以及 `HEAD` 中已删除文件，耦合度采用对称 Dice 系数 `2 * shared / (revs[a] + revs[b])`；与 `gitfault` 输出同一消费 schema。
+
 ## 覆盖边界与验证
 
 这是词法启发式，不展开宏、不做完整 C++ 语义解析、继承分析、预处理求值或编译数据库解析。未检测出的复杂声明仍可能漏计，`partial_files` 为空也不是 AST 完整性证明。初始化器、属性、函数指针、匿名类型、模板特化、复杂运算符、const 别名及注释归属尤其需要人工复核。函数体边界按花括号上下文推断；复杂宏可能无法识别。T101 的字段数包含私有字段，但触发必须有公开可变字段。T202 即使开启也只列人工候选。
