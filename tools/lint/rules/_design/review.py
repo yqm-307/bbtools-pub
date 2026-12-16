@@ -200,6 +200,8 @@ def _complexity_findings(ctx, result, common, structural, backend):
     for path, functions in measured.items():
         if not structural.selected(path, config['scope']):
             continue  # the reused measurement policy decides which sources carry metrics
+        rename_supported = (ctx.complexity_preset is None and
+                            structural.supports_parameter_rename(ctx.sources[path]))
         counts = Counter(fn['long_name'] for fn in functions)
         for fn in functions:
             ambiguous = counts[fn['long_name']] > 1
@@ -214,6 +216,7 @@ def _complexity_findings(ctx, result, common, structural, backend):
             unit = fn['long_name'] + (' [body:' + digest[:16] + ']' if ambiguous else '')
             observations.append(dict(path=path, unit=unit, line=fn['start_line'],
                                      identity='content_disambiguated' if ambiguous else 'symbol',
+                                     parameter_rename_supported=rename_supported,
                                      end_line=fn['end_line'],
                                      metrics=fn['metrics'], code_digest=digest))
     # The report mirrors structural.scan's shape so the tools/complexity diff logic is
@@ -223,8 +226,11 @@ def _complexity_findings(ctx, result, common, structural, backend):
                             'metrics': list(common.METRICS), 'policy_version': '0.1.0'},
               'scope': {'include': ['**'], 'exclude': []}, 'observations': observations,
               'coverage': {'files_total': len(ctx.sources), 'files_scanned': len(measured), 'skipped': []}}
+    if ctx.complexity_preset is None:
+        report['evaluator'] = structural.evaluator(ctx.measure.BACKEND_VERSION)
 
     old = None
+    comparison_options = {}
     if ctx.baseline:
         try:
             commit = structural.resolve_base(ctx.root, ctx.baseline, 'merge-base')
@@ -234,6 +240,8 @@ def _complexity_findings(ctx, result, common, structural, backend):
         try:
             scanned = structural.scan(ctx.root, config, commit,
                                       backend=backend, backend_version=ctx.measure.BACKEND_VERSION)
+            if ctx.complexity_preset is None:
+                comparison_options['renamed_paths'] = structural.git_renames(ctx.root, commit)
         except (ValueError, OSError) as error:
             result.gap('NO_BASELINE', f'baseline scan failed: {error}')
             return
@@ -248,7 +256,8 @@ def _complexity_findings(ctx, result, common, structural, backend):
                    observations=list(scanned['observations']),
                    evaluator=dict(report['evaluator']), scope=dict(report['scope']))
 
-    findings = structural.compare(report, old, config)
+    # A caller-pinned toolkit may still expose the original comparison interface.
+    findings = structural.compare(report, old, config, **comparison_options)
     rows = [f for f in findings if f['status'] in ('new', 'worsened', 'inventory')]
     for finding in sorted(rows, key=lambda f: (f['path'], f['line'], f['unit'])):
         metric = finding['rule'].removeprefix('structural.')

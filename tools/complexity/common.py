@@ -6,7 +6,7 @@ import json
 from pathlib import Path, PurePosixPath
 import tomllib
 
-VERSION = '0.1.0'
+VERSION = '0.2.0'
 AXES = 'URALG'
 METRICS = dict(cognitive_complexity=25, cyclomatic_complexity=15, nloc=100, parameter_count=6)
 DEFAULTS = {

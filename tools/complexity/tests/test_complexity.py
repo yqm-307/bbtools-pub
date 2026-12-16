@@ -71,6 +71,19 @@ class ComplexityTests(unittest.TestCase):
     def cli(self, *args):
         return subprocess.run([sys.executable, str(TOOLS / 'complexity.py'), *args], capture_output=True, text=True, timeout=30)
 
+    def git(self, *args):
+        result = subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', *args], cwd=self.root,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def git_baseline(self):
+        self.git('init', '--quiet')
+        self.git('add', '--all')
+        self.git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                 'commit', '--quiet', '--no-gpg-sign', '-m', 'Baseline')
+        return self.git('rev-parse', 'HEAD')
+
     def test_real_lizard_and_inventory(self):
         report = self.report()
         self.assertEqual(report['analysis_status'], 'complete')
@@ -102,8 +115,64 @@ class ComplexityTests(unittest.TestCase):
         old = self.report()
         self.source.rename(self.root / 'bbt/moved.cc')
         report = self.report(old)
+        self.assertEqual({f['status'] for f in report['findings']}, {'unchanged'})
         self.assertEqual(report['summary']['warnings'], 0)
         self.assertEqual(report['unmatched_baseline'], [])
+
+    def test_changed_cross_file_match_requires_git_rename(self):
+        stable_lines = ''.join(f'// Stable context line {i}\n' for i in range(40))
+        original = self.root / 'bbt/original.cc'
+        original.write_text(stable_lines + 'int f(int x) { if (x) return 1; return 0; }\n')
+        base = self.git_baseline()
+
+        body = self.source.read_text()
+        self.source.unlink()
+        (self.root / 'bbt/unrelated.cc').write_text(stable_lines + body.replace('> 2', '< 4'))
+        original.unlink()
+        (self.root / 'bbt/renamed.cc').write_text(stable_lines + body)
+        (self.root / 'bbt/copied.cc').write_text('int f(int x) { if (x) return 1; return 0; }\n')
+        self.git('add', '--all')
+        renames = self.git('diff', '--name-status', '--find-renames=90%', '--diff-filter=R', base, '--')
+        self.assertEqual([line.split('\t')[1:] for line in renames.splitlines()],
+                         [['bbt/original.cc', 'bbt/renamed.cc']])
+
+        config = self.root / 'config.toml'
+        config.write_text('[structural.thresholds]\ncyclomatic_complexity = 1\n')
+        result = self.cli('scan', '--root', str(self.root), '--base', base, '--base-mode', 'commit',
+                          '--config', str(config))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report['baseline_revision'], base)
+        findings = {f['path']: (f['status'], f['before'], f['after'], f['warning']) for f in report['findings']}
+        for path, expected in [('bbt/unrelated.cc', ('new', None, 3, True)),
+                               ('bbt/copied.cc', ('new', None, 2, True)),
+                               ('bbt/renamed.cc', ('worsened', 2, 3, True))]:
+            with self.subTest(path=path):
+                self.assertEqual(findings[path], expected)
+        self.assertEqual([row['path'] for row in report['unmatched_baseline']], ['bbt/sample.cc'])
+
+    def test_named_parameter_rename_preserves_type_identity(self):
+        body = self.source.read_text()
+        old = self.report()
+        for declaration, status, before in [('int value', 'unchanged', 3), ('long value', 'new', None)]:
+            with self.subTest(declaration=declaration):
+                self.source.write_text(body.replace('int x', declaration).replace('if (x', 'if (value'))
+                report = self.report(old)
+                self.assertEqual(len(report['findings']), 2)
+                self.assertEqual({(f['status'], f['before'], f['after'], f['warning']) for f in report['findings']},
+                                 {(status, before, 3, status == 'new')})
+                self.assertEqual(len(report['unmatched_baseline']), int(status == 'new'))
+
+    def test_template_removal_does_not_become_parameter_rename(self):
+        self.source.write_text('template<class T>\n'
+                               'int f(int x) { if (x) { if (x > 2) return 1; } return 0; }\n')
+        old = self.report()
+        self.source.write_text('int f(int value) { if (value) { if (value > 2) return 1; } return 0; }\n')
+        report = self.report(old)
+        self.assertEqual({(f['status'], f['before'], f['after'], f['warning']) for f in report['findings']},
+                         {('new', None, 3, True)})
+        self.assertEqual(len(report['findings']), 2)
+        self.assertEqual([row['status'] for row in report['unmatched_baseline']], ['not_observed'])
 
     def test_formatting_keeps_fingerprint_but_code_change_invalidates_ignore(self):
         old = self.report()
@@ -202,6 +271,43 @@ class ComplexityTests(unittest.TestCase):
         self.config['semantic']['axes']['U']['enabled'] = False
         report, _ = self.semantic_report(packet, reviews, old)
         self.assertEqual(report['summary']['warnings'], 0)
+        self.assertIsNone(report['findings'][0]['levels']['U'])
+        self.assertIsNone(report['observations'][0]['levels']['U'])
+
+    def test_axis_not_assessed_in_all_rounds_has_unknown_level(self):
+        packet = self.packet()
+        reviews = self.reviews(packet)
+        reviews['rounds'][1]['assessed_axes'].remove('U')
+        report, code = self.semantic_report(packet, reviews)
+        self.assertEqual(code, 2)
+        self.assertEqual(report['summary']['warnings'], 0)
+        self.assertEqual(report['findings'][0]['changes']['U'], 'uncertain')
+        self.assertIsNone(report['findings'][0]['levels']['U'])
+        self.assertIsNone(report['observations'][0]['levels']['U'])
+
+    def test_semantic_comparison_requires_same_assessment_policy(self):
+        original = copy.deepcopy(self.config)
+        for changed in ('enabled axes', 'actual rounds', 'confirmation threshold'):
+            with self.subTest(changed=changed):
+                self.config = copy.deepcopy(original)
+                packet = self.packet()
+                reviews = self.reviews(packet, 1)
+                if changed == 'actual rounds':
+                    self.config['semantic']['confirmations'] = 1
+                    reviews['rounds'].pop()
+                old, code = self.semantic_report(packet, reviews)
+                self.assertEqual(code, 0)
+
+                if changed == 'enabled axes':
+                    self.config['semantic']['axes']['R']['enabled'] = False
+                if changed == 'confirmation threshold':
+                    self.config['semantic']['axes']['U']['warn_at'] = 3
+                report, code = self.semantic_report(packet, self.reviews(packet, 3), old)
+                self.assertEqual(code, 0)
+                self.assertEqual(report['findings'][0]['levels']['U'], 3)
+                self.assertEqual(report['findings'][0]['changes']['U'], 'not_comparable')
+                self.assertEqual(report['comparison_status'], 'not_comparable')
+                self.assertEqual(report['summary']['warnings'], 0)
 
     def test_uncertain_root_does_not_hide_other_root(self):
         packet = self.packet()
@@ -246,6 +352,54 @@ class ComplexityTests(unittest.TestCase):
         result = self.cli('score', '--root', str(self.root), '--packet', str(packet_path), '--reviews', str(review_path))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)['findings'][0]['levels']['U'], 2)
+
+    def test_git_subdirectory_scan_and_before_evidence(self):
+        component = self.root / 'component'
+        component.mkdir()
+        (self.root / 'bbt').rename(component / 'bbt')
+        (self.root / 'contract.md').rename(component / 'contract.md')
+        (component / 'bbt/deep').mkdir()
+        source = component / 'bbt/deep/sample.cc'
+        (component / 'bbt/sample.cc').rename(source)
+        (self.root / 'bbt/deep').mkdir(parents=True)
+        (self.root / 'bbt/deep/outside.cc').write_text('int outside() { return 1; }\n')
+        old_source = source.read_text()
+        base = self.git_baseline()
+        source.write_text(old_source.replace('> 2', '> 4'))
+        args = ['--root', str(component), '--base', base, '--base-mode', 'commit']
+        path = 'bbt/deep/sample.cc'
+
+        with self.subTest(command='scan'):
+            config = self.root / 'config.toml'
+            config.write_text('[scope]\nexclude = ["bbt/*"]\n[structural.thresholds]\ncyclomatic_complexity = 2\n')
+            result = self.cli('scan', *args, '--config', str(config))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report['baseline_revision'], base)
+            self.assertEqual(report['coverage'], {'files_total': 1, 'files_scanned': 1, 'skipped': []})
+            self.assertEqual([r['path'] for r in report['observations']], [path])
+            self.assertEqual(report['unmatched_baseline'], [])
+            self.assertEqual([(f['status'], f['before'], f['after']) for f in report['findings']],
+                             [('unchanged', 3, 3)])
+
+        with self.subTest(command='prepare/score'):
+            packet_path = self.root / 'packet.json'
+            result = self.cli('prepare', *args, '--unit', 'f', '--scenario', 'Call f', '--file', path,
+                              '--consumer', 'bbt/caller.cc', '--contract', 'contract.md', '--output', str(packet_path))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            packet = json.loads(packet_path.read_text())
+            self.assertEqual(packet['base_revision'], base)
+            reviews = self.reviews(packet)
+            for review in reviews['rounds']:
+                review['findings'][0]['evidence'][0].update(path=path, version='before', quote='x > 2')
+            reviews_path = self.root / 'reviews.json'
+            reviews_path.write_text(json.dumps(reviews))
+            result = self.cli('score', '--root', str(component), '--packet', str(packet_path),
+                              '--reviews', str(reviews_path))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report['coverage']['units_scored'], 1)
+            self.assertEqual(report['findings'][0]['levels']['U'], 2)
 
     def test_template_specializations_keep_separate_measurements(self):
         self.source.write_text('template<class T> class Box;\n'

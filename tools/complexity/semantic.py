@@ -3,7 +3,16 @@ from pathlib import Path
 
 from common import (VERSION, AXES, require, integer, nonempty, digest, text_hash,
                     safe_path, read_text, classify)
-from structural import git
+from structural import git_tree, git_source_oid, read_git_source
+
+
+def read_base_context(root, base, target, limit):
+    path = target.relative_to(root).as_posix()
+    entry = next(git_tree(root, base, path), None)
+    if entry is None:
+        return None
+    require(entry[0] == path, 'Unsupported base context: ' + path)
+    return read_git_source(root, git_source_oid(*entry), limit)
 
 
 def prepare(root, unit, scenario, groups, config, base=None):
@@ -22,13 +31,9 @@ def prepare(root, unit, scenario, groups, config, base=None):
             content = read_text(target, limits['max_file_bytes'])
             versions = [('after', content)]
             if base:
-                tree = git(root, 'ls-tree', base, '--', path).decode().strip()
-                if tree:
-                    metadata, tree_path = tree.split(chr(9), 1)
-                    mode, kind, oid = metadata.split()
-                    require(tree_path == path and mode in ('100644', '100755') and kind == 'blob', 'Unsupported base context')
-                    require(int(git(root, 'cat-file', '-s', oid)) <= limits['max_file_bytes'], 'Base context too large')
-                    versions.append(('before', git(root, 'cat-file', 'blob', oid).decode()))
+                before = read_base_context(root, base, target, limits['max_file_bytes'])
+                if before is not None:
+                    versions.append(('before', before))
             for version, text in versions:
                 total += len(text.encode())
                 require(total <= limits['max_total_bytes'], 'Context byte budget exceeded')
@@ -62,9 +67,8 @@ def validate_packet(packet, root, config):
             require(text_hash(read_text(target, limits['max_file_bytes'])) == f['sha256'], 'Stale evidence: ' + f['path'])
         else:
             require(nonempty(packet.get('base_revision')), 'Before evidence needs a base revision')
-            oid = git(root, 'rev-parse', '--verify', '--end-of-options', packet['base_revision'] + ':' + f['path']).decode().strip()
-            require(int(git(root, 'cat-file', '-s', oid)) <= limits['max_file_bytes'], 'Base evidence too large')
-            require(text_hash(git(root, 'cat-file', 'blob', oid).decode()) == f['sha256'], 'Base evidence mismatch')
+            before = read_base_context(root, packet['base_revision'], target, limits['max_file_bytes'])
+            require(before is not None and text_hash(before) == f['sha256'], 'Base evidence mismatch: ' + f['path'])
         key = f['version'], f['path']
         require(key not in lookup, 'Duplicate packet evidence')
         lookup[key] = f
@@ -98,7 +102,8 @@ def score(root, packet, reviews, config, old=None):
     rounds = reviews.get('rounds')
     if not isinstance(rounds, list) or not 1 <= len(rounds) <= 2:
         raise ValueError('Provide one or two assessment rounds')
-    enabled = {a for a in AXES if config['semantic']['axes'][a]['enabled']}
+    thresholds = {a: config['semantic']['axes'][a]['warn_at'] for a in AXES if config['semantic']['axes'][a]['enabled']}
+    assessed = set(thresholds)
     ids = set()
     indexed = []
     reasons = []
@@ -111,7 +116,8 @@ def score(root, packet, reviews, config, old=None):
         ids.add(review['review_id'])
         require(type(review.get('context_sufficient')) is bool, 'Explicit context_sufficient required')
         require(isinstance(review.get('assessed_axes'), list) and set(review['assessed_axes']) <= set(AXES), 'Invalid assessed_axes')
-        if not review['context_sufficient'] or not enabled <= set(review['assessed_axes']):
+        assessed.intersection_update(review['assessed_axes'])
+        if not review['context_sufficient'] or not thresholds.keys() <= assessed:
             reasons.append('Assessment reports incomplete context or dimensions')
         require(isinstance(review.get('findings'), list), 'Missing assessment findings')
         entries = {}
@@ -124,7 +130,8 @@ def score(root, packet, reviews, config, old=None):
         reasons.append('Confirmation round missing')
     evaluator = {'tool_version': VERSION, 'identity': reviews['evaluator'],
                  'rubric': packet['rubric_version'], 'rubric_digest': digest(packet['rubric']),
-                 'confirmations': config['semantic']['confirmations']}
+                 'confirmations': config['semantic']['confirmations'], 'rounds_used': len(rounds),
+                 'confirmation_thresholds': thresholds}
     scope = {'unit': packet['unit'], 'scenario': packet['scenario'],
              'files': sorted([f['path'], f['role']] for f in packet['files'] if f['version'] == 'after'),
              'contracts': sorted([f['path'], f['sha256']] for f in packet['files'] if f['role'] == 'contract' and f['version'] == 'after')}
@@ -143,22 +150,26 @@ def score(root, packet, reviews, config, old=None):
         confirmed = confirmed and all(all(nonempty(e[k]) for k in ('burden', 'necessity', 'counterevidence', 'simpler_direction')) and e['evidence'] for e in entries)
         levels, changes, warnings = {}, {}, []
         for axis in AXES:
+            if axis not in assessed:
+                levels[axis] = None
+                changes[axis] = 'uncertain' if axis in thresholds else 'disabled'
+                continue
             values = [e['levels'][axis] for e in entries]
-            threshold = config['semantic']['axes'][axis]['warn_at']
+            threshold = thresholds[axis]
             disputed = None in values or len({v >= threshold for v in values if v is not None}) > 1
             levels[axis] = None if disputed else min(values)
             prior = previous.get(cause, {}).get('levels', {}).get(axis)
-            if disputed or not confirmed or axis not in enabled:
-                changes[axis] = 'uncertain' if axis in enabled else 'disabled'
+            if disputed or not confirmed:
+                changes[axis] = 'uncertain'
                 continue
             axis_comparable = comparable and (cause not in previous or prior is not None)
             status, warning = classify(levels[axis], prior, threshold, old is None, axis_comparable, config['semantic']['min_delta'], inclusive=True)
             changes[axis] = status
             if warning:
                 warnings.append(axis)
-        if any(changes[a] == 'uncertain' for a in enabled):
+        if any(changes[a] == 'uncertain' for a in thresholds):
             reasons.append('Uncertain assessment for root cause: ' + cause)
-        decision_complete = confirmed and all(levels[a] is not None for a in enabled)
+        decision_complete = confirmed and all(levels[a] is not None for a in thresholds)
         row = {'root_cause': cause, 'levels': levels}
         observations.append(row)
         finding = {'finding_id': digest(['semantic', packet['unit'], cause]), 'rule': 'semantic',
