@@ -16,7 +16,7 @@
 |---|---|
 | 命名与类型取值（`PascalCase`、`m_`、`Ptr/SPtr/UPtr`、`TupleErr`、命名空间层数） | [命名与类型](naming-and-types.md) |
 | 头文件与公共边界（`.hpp`/`.cc`、`__TXxx.hpp`、类声明布局、宏 `bbt_co_async`/`BBTATTR_*`、`net::Buffer` 示例） | [头文件与类布局](class-and-headers.md) |
-| 协程语法糖（`bbt_co_async`/`bbt_co_await`、`SyntaxMacro.hpp` 手册、已知缺口） | [协程语法糖](coroutine.md) |
+| 协程跨仓约定（挂起标注、按固定版本查语法、工具入口）；用法与语义见 `bbtools-coroutine` | [协程约定](coroutine.md) |
 | 注释与 Doxygen 排版形态（家族专有示例） | [注释与排版](comments.md) |
 | 项目格式配置、CMake 目标与 CTest 标签 | [构建与测试](build-and-test.md) |
 

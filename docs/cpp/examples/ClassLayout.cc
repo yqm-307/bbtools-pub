@@ -13,6 +13,6 @@ void Reader::Advance(std::size_t n)
 void Reader::AdvanceProgress(std::size_t n)
 {
     m_progress += n;
-    if (m_notify && m_onProgress)
-        m_onProgress(m_progress);
+    if (m_notify && m_on_progress)
+        m_on_progress(m_progress);
 }
