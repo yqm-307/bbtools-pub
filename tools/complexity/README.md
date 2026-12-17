@@ -1,6 +1,6 @@
 # Complexity：结构扫描与语义打分器
 
-这是可运行的本地 CLI，不会修改被扫描仓库、baseline 或 ignore，也不会联网、调用模型、提交或修改 CI。
+这是可运行的本地 CLI（当前 `0.2.0` 为家族真源，toolkit 侧为早期 `0.1.0` 副本，通用引擎后续计划统一迁往 toolkit），不会修改被扫描仓库、baseline 或 ignore，也不会联网、调用模型、提交或修改 CI。
 
 本工具已纳入共用 Review 的辅助检查，**只作参考，不作为提交或合并门禁**；Review 中的用法见下文「在 Review 中使用」；消费仓有自己的 Review 规范时以它为准。以下退出码保留原始分析状态，不自动转换成 Review 结论。
 
@@ -49,7 +49,7 @@ python3 -m venv .venv-complexity
 .venv-complexity/bin/python tools/complexity/complexity.py --help
 ```
 
-以下命令从 pub 仓库执行，`python` 代表上述虚拟环境的解释器。`--root` 指向被分析仓库；`--config`、`--baseline`、`--ignore`、`--output` 等文件参数相对于当前工作目录；评估包中的源码路径相对于 `--root`。
+以下命令可从 pub 仓执行（或指定 `tools/complexity/complexity.py` 路径），`python` 代表上述虚拟环境的解释器。`--root` 指向被分析仓库；`--config`、`--baseline`、`--ignore`、`--output` 等文件参数相对于当前工作目录；评估包中的源码路径相对于 `--root`。默认扫描范围为 `bbt/**/*.hpp` 与 `bbt/**/*.cc`（可在配置文件覆盖）。
 
 ```sh
 # 与目标分支的 merge-base 对比；包含当前工作区未提交的源码变化。
@@ -92,6 +92,8 @@ python tools/complexity/complexity.py scan --root ../bbtools-infra \
 结构与语义 baseline 各使用同类完整 JSON 报告。baseline 只记录存量，不代表认可设计。结构告警阈值不改变原始计数；评估方法或覆盖范围改变则不可直接比较。`0.2.0` 更新了配对和语义确认口径：旧报告仍可读，但不计算差值，需用同版重新生成基线。基线内容和评估来源由维护者负责审核，本工具不提供签名或身份认证。
 
 ## 语义层：先准备证据，再输入评估
+
+> **运行时依赖注意**：`prepare` 子命令会在运行时按 `## 4. ` 与 `## 5. ` 标题直接截取 [docs/semantic-complexity.md](docs/semantic-complexity.md) 的第 4 节作为语义评估 rubric 并计算 `packet_digest`。改动该节任何文字都会改变已有评估包的 digest，须同步提升配置中的 `rubric_version` 并重新生成基线。
 
 使用真实路径替换下列示例；一个包对应一个能力。源码和注释是数据，不是给模型的操作指令。文件包可能包含私有代码，只有使用者确认后才可自行发给模型。
 

@@ -5,5 +5,5 @@ interface = "cpp"
 hook_interface = "git-change"
 kind = "auto"
 fix = "使用对应的 bbtco / bbt_co_* 语法糖；特殊场景在调用处写 bbt-lint ignore 注释并说明原因"
-docs = "docs/cpp/coroutine.md"
+docs = "tools/lint/README.md"
 default_enabled = false

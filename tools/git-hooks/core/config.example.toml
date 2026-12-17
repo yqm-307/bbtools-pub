@@ -6,7 +6,8 @@ timeout_seconds = 60
 rules = ["whitespace", "format", "comment-form", "template-layout"]
 
 [push]
-rules = ["review-gate", "format", "secrets"]
+# schema 1 兼容示例；schema 1 下 review-gate 仅沿用顶层 timeout_seconds，如需单独配置 [rules.review-gate].timeout_seconds 须升级至 schema 2（.config/lint.toml）。
+rules = ["review-ticket", "llm-review", "format", "secrets"]
 
 [scope]
 exclude = [] # 示例：["bbt/coroutine/utils/lockfree/*"]

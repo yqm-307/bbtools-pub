@@ -43,16 +43,13 @@ level = "error"
 level = "notice"
 
 [rules.T101]
-level = "warn"
 options = { fields = 10 }
 
 [rules.T201]
-level = "warn"
 options = { short_comment_chars = 48 }
 
 # T202 默认关闭；需要人工复核时将 ID 加入 scan.rules，不建议自动删除注释。
 [rules.T202]
-level = "warn"
 options = { short_comment_chars = 48 }
 
 [rules.T301]
@@ -60,9 +57,6 @@ options = { file_lines = 1000 }
 
 [rules.T401]
 options = { forwarders = 2 }
-
-[rules.T501]
-level = "warn"
 
 [[exclude]]
 rule = "T501"
@@ -92,10 +86,8 @@ reason = "bbtools RPC 公开常量属于兼容契约，不是内部迁移名"
 # "src/*" = "production"
 # "tests/*" = "tests"
 
-# 可选评审线索（不进推荐规则集）：跨文件相似函数、复杂度增量、收紧的转发层候选。
+# 可选评审线索（不进推荐规则集，输入要求见 tools/lint/docs/design-checks.md）：
 # 与上方推荐配置二选一，或把三个键合并进同一个 [design].rules；不要重复 [design] 段。
-# R1/R2 需要 lizard 1.25.0 测量后端，仅启用这两个键时需要；缺失按未覆盖报告。
-# R2 配合 --baseline <rev> 报告新增/恶化，无基线时超阈函数标记为存量。
 # [design]
 # rules = ["design.similar-functions", "design.complexity-delta", "design.forwarding-layer"]
 # manual = []

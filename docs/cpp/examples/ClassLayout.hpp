@@ -48,10 +48,14 @@ private:
 
 private:
     std::size_t m_progress{0};
-    bool m_notify{true};                           // 关闭后仍累计进度，但不发送通知。
-    std::function<void(std::size_t)> m_onProgress; // 在 Advance 的调用线程同步执行。
 
-    /**
+    /* 关闭后仍累计进度，但不发送通知。 */
+    bool m_notify{true};
+
+    /* 在 Advance 的调用线程同步执行。 */
+    std::function<void(std::size_t)> m_on_progress;
+
+    /*
      * 读取器独占的缓冲存储。借用其中元素不延长存储寿命；
      * 扩容或销毁后，原有指针、引用和迭代器可能失效。
      * 当前示例只展示复杂成员的说明位置，不实现缓冲读写。
