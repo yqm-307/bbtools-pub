@@ -19,30 +19,20 @@
 1. 根 `README.md` 指向本仓家族特有规范与工具入口；通用部分指向 `third-party/bbt-agent-toolkit/AGENTS.md`、`standards/` 与 `agents/`。
 2. 本仓入口只指向自己目录中的文件。
 3. 同一规则只留一个完整正文，其他地方用短句说明适用层级，不复制整段。
-4. 下游仓引用上游时指向上游根路由（消费仓引 `third-party/bbtools-pub/README.md`），不固定上游内部的职责目录；上游内部路径变动只改上游根路由。例外：上游声明为稳定入口的路径（如 `tools/`、`docs/cpp/`、`docs/collaboration.md`、`docs/review.md`）可直接引用。
-
-## 开工与测试前的核对
-
-这是纪律，与任务类型无关：开始开发前、开始跑测试前各核对一次，结果写进交付说明。测试前再核对一次，是因为开发期间分支和依赖可能变过。
-
-1. **依赖库**：确认实际使用的依赖及版本（子模块固定提交、包管理锁文件、系统库、上游仓版本）与项目声明一致；版本不明或不符，先报告，不凭印象开工。
-2. **当前分支与基线**：确认所在分支、HEAD 与工作树状态；先 `git fetch`（只更新远端跟踪引用，不改工作树），再核对是否基于目标分支（通常 `main`）的 latest，落后多少、有无冲突风险。
-3. **落后时**：新开干净功能分支或隔离 worktree 时，可直接基于最新目标分支（通常 `origin/main`）起分支，无需停下汇报落后；若当前已有进行中分支落后或分歧于目标分支，或工作树有未提交改动，则不静默继续，也不自行 pull、rebase、merge、stash 或 reset，先保护现场并报告落后与冲突风险，再按项目规则或用户决定处理。
-4. **证据绑定**：测试结论注明所基于的分支、提交和依赖版本；基线或依赖在测试前后变过，结论作废并重测。
-
-正例：新开隔离 worktree 时 `git fetch` 后直接基于最新 `origin/main` 起分支开工；若已有开发分支落后且工作树含未提交改动，先保护现场并报告分歧，再按决定处理。
-
-反例：凭印象认为依赖没变、分支是最新，直接开发；测试通过后才发现基于一个旧基线，结论无法用于合入。
+4. 下游仓引用上游时指向上游根路由（消费仓引 `third-party/bbtools-pub/README.md`），不固定上游内部的职责目录；上游内部路径变动只改上游根路由。以下上游声明为**稳定入口**的路径可直接引用（消费仓穿透引用 `third-party/bbt-agent-toolkit/` 属过渡态，待消费仓改直连 toolkit 后收敛）：
+   - 规范：`docs/collaboration.md`、`docs/review.md`、`docs/cpp/{README,comments,naming-and-types,class-and-headers,build-and-test,coroutine}.md`
+   - 格式与文档：`.clang-format`、`tools/format/format-cpp.py`、`tools/check-docs/check-bbtools-docs.py`
+   - 检查与钩子：`tools/lint/{lint.py,README.md,review_prep.py,rules/review-ticket/README.md}`、`tools/complexity/{complexity.py,README.md,config.example.toml}`、`tools/git-hooks/{README.md,stages/*/main.py,pinned_stage.py,tests}`
 
 ## 选择一条阅读路径
 
 ### 四类约束
 
-四类按任务选用，不是必须读完的一套提示词。引用其中一类，不等于采用其他类或某个角色。
+四类按任务选用，不是必须读完的一套提示词。引用其中一类，不等于采用其他类或某个角色；下列指向 `third-party/bbt-agent-toolkit/` 的转发项属过渡入口，消费仓也可直接固定并引用 toolkit。
 
 | 类别 | 什么时候读 | 正文入口 |
 |---|---|---|
-| **bbtools 系列仓库编码约束** | 在 bbtools 系列仓写代码，需要确定家族特有的命名、错误返回、类声明布局、协程语法糖或注释排版。 | [bbtools 家族 C++ 约定](docs/cpp/README.md)，按主题选文件。 |
+| **bbtools 系列仓库编码约束** | 在 bbtools 系列仓写代码，需要确定家族特有的命名、错误返回、类声明布局、协程跨仓约定（用法与语义见 `bbtools-coroutine` 调用手册）或注释排版。 | [bbtools 家族 C++ 约定](docs/cpp/README.md)，按主题选文件。 |
 | **C++ 通用编码约束** | 决定 C++ 代码怎么写，例如 RAII、值语义、智能指针、头文件、Doxygen 或格式；不规定 bbtools 的具体取值。 | toolkit：[C++ 写法](third-party/bbt-agent-toolkit/standards/cpp/style.md)、[文档注释](third-party/bbt-agent-toolkit/standards/cpp/documentation.md)、[格式](third-party/bbt-agent-toolkit/standards/cpp/format.md)。 |
 | **通用 OOP 设计约束** | 设计或评审对象职责、状态、依赖、接口契约与生命周期；判断不依赖某种语言的语法。 | toolkit 的 [规范索引](third-party/bbt-agent-toolkit/standards/README.md)、[工程设计](third-party/bbt-agent-toolkit/standards/general/design.md) 和 [所有权与并发](third-party/bbt-agent-toolkit/standards/general/ownership-and-concurrency.md)。 |
 | **工程构建约束** | 核对构建基线、依赖、编译目标、测试注册或验证结果。 | 先按目标仓的构建与测试入口。bbtools 家族另见 [构建与测试约定](docs/cpp/build-and-test.md)；通用的增量构建、并发和超时做法，目前见 toolkit 的 [Engineer「构建与机器资源」](third-party/bbt-agent-toolkit/agents/engineer/AGENTS.md#构建与机器资源)，还没有独立的通用构建规范。 |
@@ -55,22 +45,18 @@
 
 ## 维护规则
 
-- 新增专项前先确认已有场景文件无法承载，且确实有不同触发条件或风险；不要为目录完整而预建空文件。
-- 公共正文只写稳定、可复用的判断方式；过程日志、审查报告、测试输出和私有来源留在仓外证据中。
-- 入口、文件名和命令必须实际存在；改目录后同步更新本文件中的路径，并做链接存在性和环检测。
-- 规范可以精练，但删掉会改变行为判断的约束时，要在新正文或迁移说明中交代去向。
-- 遇到新的 badcase，按 toolkit [修当前事实，不堆历史补丁](third-party/bbt-agent-toolkit/standards/general/documentation.md#p7) 修正唯一真源。Issue 号和阶段叙事不能代替当前契约；Review 仍须检查是否残留旧定义。
-
-历史兼容入口 `docs/conventions.md` 已删除；不再维护第二份正文。
+本仓维护规则、测试验证与发布门禁统一见仓根 `AGENTS.md`。
 
 ## 本地工程工具
 
-- [C/C++ 格式化工具](tools/format/README.md)：按目标仓格式配置检查暂存区或全仓，也可格式化改动文件；初次使用建议先用 `--check`，不改源码和暂存区。
-- [文档检查](tools/check-docs/README.md) 通过 toolkit 检查本地链接，并应用 bbtools 家族的文档命名和 README 长度约定。
-- [改动影响简报](tools/change-impact/README.md)：查 QA 入口参数、家族预设和退出码。
-- [可组合 lint：快速接入](tools/lint/README.md#快速接入)：用一条命令只读扫描 C/C++，也能用于非 bbtools 仓库；规则与 Git hook 按需启用；变更范围的审查候选预筛入口见 `tools/lint/review_prep.py`（含可选固定版 toolkit `clang-tidy` 差异检查）。
-- [复杂度打分器](tools/complexity/README.md#环境与最短使用路径)：结构扫描、语义证据评分、基线与 ignore；从 pub 运行，`--root` 指向目标仓；用于 Review 辅助，不作为门禁。首次运行先确认 Python 和 lizard 版本。
-- [本地 Git hooks](tools/git-hooks/README.md)：保留 commit/push 入口及旧配置兼容；规则与配置机制统一见 [lint](tools/lint/README.md)。
+本仓保留 bbtools 家族规则、预设与专用入口；通用底层引擎以 `bbt-agent-toolkit` 为归宿（部分工具仍在向 toolkit 迁移过渡期）：
+
+- [C/C++ 格式化工具](tools/format/README.md)：按目标仓格式配置与 bbtools 协程调用点排版约定检查暂存区或全仓，也可格式化改动文件；初次使用建议先用 `--check`，不改源码和暂存区。
+- [文档检查](tools/check-docs/README.md)：调用 toolkit 检查本地链接，并应用 bbtools 家族的文档命名、ADR 编号与根 `README.md` 长度预设。
+- [改动影响简报](tools/change-impact/README.md)：调用 toolkit 引擎并附加 bbtools 家族预设；查 QA 入口参数与退出码。
+- [可组合 lint：快速接入](tools/lint/README.md#快速接入)：面向 bbtools C/C++ 仓的规则集合与统一配置（非 bbtools 项目可直接用 toolkit 的 `tools/lint/bbt_check.py`）；变更范围的审查候选预筛入口见 `tools/lint/review_prep.py`（含可选固定版 toolkit `clang-tidy` 差异检查）。
+- [复杂度打分器](tools/complexity/README.md#环境与最短使用路径)：结构扫描、语义证据评分、基线与 ignore；`--root` 指向目标仓，用于 Review 辅助，不作为门禁。首次运行先确认 Python 和 lizard 版本。
+- [本地 Git hooks](tools/git-hooks/README.md)：保留 commit/push 入口、消费仓包装器用法及旧配置兼容；规则与配置机制统一见 [lint](tools/lint/README.md)。
 
 ## 接入门禁
 

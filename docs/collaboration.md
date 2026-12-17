@@ -1,6 +1,6 @@
 # bbtools 家族协作与门禁规范
 
-本文是 bbtools 家族各消费仓（`bbtools-coroutine`、`bbtools-infra`、`bbt-framework`）及 `bbtools-pub` 共用的工程协作、分支自治边界、本地构建、提交、独立审查与仓库卫生唯一正文；通用原则承接 toolkit 的 [协作规则](../third-party/bbt-agent-toolkit/AGENTS.md) 与 [多智能体工作流](../third-party/bbt-agent-toolkit/agents/workflow.md)。
+本文是 bbtools 家族各消费仓（`bbtools-coroutine`、`bbtools-infra`、`bbt-framework`）及 `bbtools-pub` 共用的工程协作、分支自治边界、本地构建、提交、独立审查与仓库卫生唯一完整正文；多智能体角色分工与验收承接 toolkit 的 [多智能体工作流](../third-party/bbt-agent-toolkit/agents/workflow.md)。
 
 - **优先级**：用户最新明确指令 > 目标消费仓 `AGENTS.md` 与 `docs/` > `bbtools-pub`。用户最新明确指令同样优先于历史 Issue/PR。冲突时以消费仓为准并在交付中报告差异；单仓特例写回消费仓，不修改 pub 来迁就单个仓库。
 - **固定版本引用**：消费仓无论通过 Git submodule（新 clone / worktree 先运行 `git submodule update --init --recursive`）还是并列检出引用本仓，都只能引用本仓 `main` 已合入的提交，不读取未合入改动或仓外工作树未提交内容。
@@ -21,7 +21,7 @@
 
 围绕用户已明确的任务（只改获授权范围；Issue/任务存在不等于实施授权），在隔离 worktree 或非 `main` 功能分支内，以下全流程由 Agent 默认自主完成，不中途逐段打断用户（多智能体协作时，子代理未获明确委托不越权推送或开 PR，见 toolkit 工作流）：
 
-1. **基线同步与隔离**：新开干净功能分支或隔离 worktree 时直接 `git fetch` 并基于最新目标分支（通常 `origin/main`）起分支，无需停下汇报本地落后；并行写任务使用独立 worktree、Git 索引、构建与依赖目录。
+1. **开工前基线与依赖核对**：开始开发前核对实际依赖版本（submodule 固定提交、锁文件、系统库、上游仓版本）及当前分支/目标分支 latest 状态，并将本次核对结果写入交付说明（版本不明或不符先报告）；新开干净功能分支或隔离 worktree 时直接 `git fetch` 并基于最新目标分支（通常 `origin/main`）起分支，无需停下汇报本地落后；并行写任务使用独立 worktree、Git 索引、构建与依赖目录。
 2. **实现与配置修改**：编码、更新文档，以及任务所需的受保护文件（含 `AGENTS.md`、门禁脚本/配置、CI workflow）修改。
 3. **验证与自驱审查**：运行本地构建与聚焦测试、自驱完成独立审查及定向修复复核（见第 4 节）、执行仓内已启用的既定门禁（含 `review-gate` 等本地模型/JEV 审查门禁，不再为既定门禁单独请示费用授权）。
 4. **交付到 PR**：`git commit`、`git push` 到非 `main` 功能分支、创建或更新 PR 并回读远端对象与 SHA，最后停在 Merge 前交付结论、验证证据与风险摘要。
@@ -41,7 +41,7 @@
 - **机器并发约束**：本地构建并发固定为 2——使用共享队列 `flock /tmp/bbt-build.lock cmake --build <dir> --parallel 2`，configure 开启 ccache；测试执行 `ctest -j1`。禁止无参数并行构建。不假设系统库或工具可用，动手前先核对 `CMakeLists.txt` 与环境。
 - **验证分层**：本地覆盖冒烟、本次功能及直接耦合测试；本地不默认跑全量回归，完整回归与深度门禁由各仓 PR CI 或发布 Gate 承担。C++ 格式、构建目标与测试标签细则见 [C++ 构建与测试约定](cpp/build-and-test.md)。
 - **并发与生命周期测试**：先证明进入目标阶段，再触发故障或关闭并检查可观察结果与资源收口；fixture 不替代声明要求的真实外部服务集成。
-- **证据诚实**：不把本地结果说成远端 CI 结果，不把 `WARN` 说成 `PASS`；缺环境、权限或依赖时标 `BLOCKED`，不以 stub、跳过断言或放宽检查伪装通过。
+- **测试前复核与证据诚实**：开始跑测试前须再次核对当前分支、提交 SHA、目标分支 latest 状态与关键依赖版本（开发期间分支或依赖可能变化），并将两次核对结果写入交付说明；基线或依赖在测试前后变更时原结论作废并重测；不把本地结果说成远端 CI 结果，不把 `WARN` 说成 `PASS`；缺环境、权限或依赖时标 `BLOCKED`，不以 stub、跳过断言或放宽检查伪装通过。
 
 ## 4. 提交、本地门禁与自驱独立审查
 
@@ -53,8 +53,8 @@
   - 受保护文件（含 `AGENTS.md`、门禁脚本与 CI 配置）、公共契约、权限、新增外部依赖；
   - 等待/唤醒/取消竞争、调度状态机、对象寿命与资源收口路径；
   - 消费仓文档另列须独立审查的类别。
-  - **唯一审查清单与变更预筛**：自驱独立审查与 `review-gate` 共用同一份家族审查规则 [docs/review.md](review.md)。涉及 C/C++ 实现改动时，开发端动笔前先核对 [docs/cpp/README.md](cpp/README.md) 与固定版 toolkit `standards/cpp/style.md`；提交与派发独立审查前，在只读授权内运行 `tools/lint/review_prep.py` 生成本次 `base..HEAD` 变更的机器候选包（含可选 `clang-tidy` 差异结果），一并交给独立审查者按 `docs/review.md` 的 `R-xxx` 条目逐条做语义分诊。
-  - 审查、定向修复与定向复核由 Agent 在功能分支内自驱闭环，按风险收敛、通过即停，不因非阻塞措辞反复整树复审；审查未通过或仍被阻塞时停下上报，不绕过。
+- **唯一审查清单与变更预筛**：自驱独立审查与 `review-gate` 共用同一份家族审查规则 [docs/review.md](review.md)。涉及 C/C++ 实现改动时，开发端动笔前先核对 [docs/cpp/README.md](cpp/README.md) 与固定版 toolkit `standards/cpp/style.md`；提交后、派发独立审查前，须在只读授权内对 `base..HEAD` 运行 `tools/lint/review_prep.py` 生成机器候选包（含可选 `clang-tidy` 差异结果，用法见 [可组合 lint](../tools/lint/README.md)），随审查材料一并交给独立审查者按 `docs/review.md` 的 `R-xxx` 条目逐条做语义分诊。
+- **自驱闭环**：审查、定向修复与定向复核由 Agent 在功能分支内自驱闭环，按风险收敛、通过即停，不因非阻塞措辞反复整树复审；审查未通过或仍被阻塞时停下上报，不绕过。
 
 ## 5. 仓库卫生
 

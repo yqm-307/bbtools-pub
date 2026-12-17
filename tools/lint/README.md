@@ -10,7 +10,7 @@
 python3 -B third-party/bbtools-pub/tools/lint/lint.py --root .
 ```
 
-其他 C/C++ 项目也可以用独立检出的 pub，把脚本路径换成该检出中的 `tools/lint/lint.py`；仅扫描时，目标无需是 Git 仓库。建议固定到 pub `main` 已合入的版本。`--root` 可以改成实际的手写源码目录，避免首次把第三方代码、构建输出也扫进去；报告和排除路径都相对于该目录。没有找到 `.config/lint.toml` 且未传 `--config` 时使用默认扫描规则；旧 `.config/bbt-git-hooks.toml` 不会被这条命令自动读取。默认扫描不需要 clang-format。
+非 bbtools 仓库的通用 C/C++ 检查请直接使用固定版 toolkit 的 `tools/lint/bbt_check.py`；需要独立运行本目录脚本时把路径换成固定版本 pub 的 `tools/lint/lint.py`。仅扫描时，目标无需是 Git 仓库。建议固定到 pub `main` 已合入的版本。`--root` 可以改成实际的手写源码目录，避免首次把第三方代码、构建输出也扫进去；报告和排除路径都相对于该目录。没有找到 `.config/lint.toml` 且未传 `--config` 时使用默认扫描规则；旧 `.config/bbt-git-hooks.toml` 不会被这条命令自动读取。默认扫描不需要 clang-format。
 
 **先固定扫描范围和规则，再决定是否设为门禁。** 新仓可先在 `.config/lint.toml` 写 `schema_version = 2` 和一个 `[scan]` 的 `rules` 列表。已有 schema 1 hook 的仓库可以保持原样试扫；要接入新规则，再把现有配置迁到 schema 2，显式保留实际启用的阶段、规则顺序与排除项。不要同时保留两个配置文件，也不要整份照搬 [bbtools 配置示例](config.example.toml)：退役符号、排除路径和审查规则是采用方的策略。如何接到本地 Git，见 [Git hooks](../git-hooks/README.md#本地启用)。
 
@@ -25,9 +25,13 @@ python3 tools/lint/lint.py --root /path/to/source --config tools/lint/config.exa
 
 ```text
 lint/
-├── lint.py                 全量扫描入口
+├── lint.py                 全量扫描与 --design 入口
 ├── review_prep.py          变更范围的只读审查候选预筛入口（按 docs/review.md 分组）
+├── check_report.py         规则报告校验辅助
+├── cmake_deps.py           CMake 目标依赖与环查询（通用工具，计划迁往 toolkit）
+├── gen_co_change.py        历史共变导出脚本（co-change 配套，计划迁往 toolkit）
 ├── config.example.toml     消费仓配置示例
+├── docs/                   设计检查等专题说明
 ├── core/
 │   ├── configuration.py    配置校验与规则参数
 │   ├── registry.py         按目录发现规则、加载 meta 与检查
@@ -35,9 +39,12 @@ lint/
 │   ├── scanner.py          唯一的注释词法扫描与形态检查实现
 │   ├── scan.py             共用扫描、抑制、覆盖诊断与报告
 │   ├── hook.py             index/推送对象到源文件检查的适配
-│   └── layout.py           Git tree 的顶层目录与 gitlink 模式
+│   ├── layout.py           Git tree 的顶层目录与 gitlink 模式
+│   ├── jev.py              Jev CLI 调用与审计日志公共封装
+│   └── design*.py          设计检查加载、测量、报告与诊断渲染
 └── rules/
     ├── _template/          新 C++ 规则模板
+    ├── _design/            家族设计检查模块（如 hidden-suspension）
     └── <id>/               meta.toml + main.py（可含规则私有辅助脚本）
 ```
 
@@ -45,7 +52,7 @@ Git 入口保留在 `tools/git-hooks/hooks/`；阶段目录只保留入口，规
 
 全量模式读取工作区 `.h/.hh/.hpp/.hxx/.c/.cc/.cpp/.cxx`，不跟随源码软链接。文本 stdout 为 `file:line rule warn message`，stderr 为覆盖摘要；JSON 包含有效配置、逐项命中、按规则计数、候选计数、覆盖缺口计数、排除文件、抑制数量及解析不完整文件。规则元数据的 `report_class` 默认为 `candidate`，覆盖类规则显式写 `report_class = "coverage"`。`counts` 保留全部诊断条目，`candidate_counts` 排除覆盖类规则，`coverage_counts` 只记录覆盖类规则。路径相对 `--root`；计数是诊断条目数，不是缺陷数。
 
-退出码：默认全量扫描 **0** 表示未检测到扫描覆盖错误，即使有告警也不返回 1；**2** 表示输入/配置错误、无源码或解析不完整，不是通过。推送评审取证模式见 [review-gate](../git-hooks/rules/review-gate/README.md#pass-condition)。hook **0** 表示没有阻断项（可以有 WARN/NOTE），**1** 表示存在 fatal/error 级违规，**2** 表示工具/配置/解析错误；错误不能用 warn 降级。hook 按配置顺序执行：fatal 级违规首错即停，error 级违规记为未通过、继续执行其余规则、结尾统一报告并退出 1；warn 打印逐条诊断并放行，notice 只打印一行简注并放行，两者都不能称为 PASS。
+退出码：默认全量扫描 **0** 表示未检测到扫描覆盖错误，即使有告警也不返回 1；**2** 表示输入/配置错误、无源码或解析不完整，不是通过。`--review-evidence --format json` 供 `review-gate` 采集候选快照的词法审查证据（范围与覆盖处理见 [review-gate 审查哪份代码](../git-hooks/rules/review-gate/README.md#审查哪份代码)）。hook **0** 表示没有阻断项（可以有 WARN/NOTE），**1** 表示存在 fatal/error 级违规，**2** 表示工具/配置/解析错误；错误不能用 warn 降级。hook 按配置顺序执行：fatal 级违规首错即停，error 级违规记为未通过、继续执行其余规则、结尾统一报告并退出 1；warn 打印逐条诊断并放行，notice 只打印一行简注并放行，两者都不能称为 PASS。
 
 hook 违规级别（`[rules.<id>].level`，默认 `fatal`）：
 
@@ -58,55 +65,19 @@ hook 违规级别（`[rules.<id>].level`，默认 `fatal`）：
 
 工具/配置/解析错误始终是退出码 2，不属于任何 level、不能降级。schema 1 的旧配置不接受 level，仍按各规则的既有默认级别运行。`header-implementation` 在两种 schema 下默认 `warn`。schema 2 可以显式选 `notice`、`warn`、`error` 或 `fatal`。
 
-hook 的 C++ 候选规则默认扫描本次改动文件的完整内容：commit 使用 index 冻结 tree，push 使用实际推送对象和旧远端/新分支边界；不读未暂存源码，不扫描无改动文件。声明 `hook_interface = "git-change"` 的 C++ 规则（`header-implementation`、`coroutine-sugar`、`nested-type-alias`、`await-in-non-async`、`blocking-in-coroutine`）在 hook 中仅检查本次新增/修改行（或多行声明相交范围），不放大存量行。头实现配对也基于同一 Git tree。既有 `comment-form` 仍只检查与新增/修改行相交的注释，`secrets` 仍只查新增行，`template-layout` 仍只查新增路径，其他既有检查的范围不变。
+hook 的 C++ 候选规则默认扫描本次改动文件的完整内容：commit 使用 index 冻结 tree，push 使用实际推送对象和旧远端/新分支边界；不读未暂存源码，不扫描无改动文件。声明 `hook_interface = "git-change"` 的 C++ 规则（清单见下文「规则协议与扩展」）在 hook 中仅检查本次新增/修改行（或多行声明相交范围），不放大存量行。头实现配对也基于同一 Git tree。既有 `comment-form` 仍只检查与新增/修改行相交的注释，`secrets` 仍只查新增行，`template-layout` 仍只查新增路径，其他既有检查的范围不变。
 
 ## 设计检查（显式启用，只报告）
 
-`--design` 从 pub 固定的 [toolkit](../../third-party/bbt-agent-toolkit/tools/lint/README.md) 加载 AST 后端、检查契约和 11 项通用安全规则。请从可信的 pub 仓根运行 `git submodule update --init -- third-party/bbt-agent-toolkit`，不要只复制 `tools/lint/`。缺少依赖时退出 2；普通词法扫描不需要这份依赖。回退时将 pub 和子模块一起恢复到上一组验证过的版本。
-
-从 [config.example.toml](config.example.toml) 复制注释中的 `[design]` 段到独立审查配置，填写项目自己的头边界、目标、禁边及迁移契约。要共用 `[scope]`、`[rules]`、`[[retired]]` 等设置，可把现有配置复制到审查文件再追加该段；不要把 `[design]` 写进供旧 hook 调用的自动发现配置。
-
-检查键、报告状态、扩展方式和当前边界见 [设计检查使用说明](docs/design-checks.md)。
-
-`--toolkit-root` 只替换词法扫描和测量引擎，不切换上述规则。采用独立 toolkit 的项目可传 `--toolkit-root /path/to/trusted/toolkit`，要求其包含 `tools/lint/core/{source_scan,design_measure}.py` 和支持 `config_load(path, preset=...)` 的 `tools/complexity`。只使用项目固定的可信工具检出，不从被扫描目录发现引擎。R2 仍以 pub 的复杂度预设为基础，项目配置只覆盖显式字段；不提供 toolkit 路径时保留原入口。
+`--design` 从 pub 固定的 [toolkit](../../third-party/bbt-agent-toolkit/tools/lint/README.md) 加载 AST 后端、检查契约和 11 项通用安全规则；使用前须在 pub 仓根运行 `git submodule update --init -- third-party/bbt-agent-toolkit`（缺少依赖退出 2，普通词法扫描无需此依赖）。消费仓应将 `[design]` 段放入独立的审查配置，不要写进旧 hook 自动发现的配置。
 
 ```sh
-python3 tools/lint/lint.py --root /path/to/fixed-snapshot --config /path/to/design.toml --design --format json
-python3 tools/lint/lint.py --root /path/to/fixed-snapshot --config /path/to/design.toml --design --lang zh --format text
+python3 tools/lint/lint.py --root /path/to/fixed-snapshot --config /path/to/design.toml --design --lang zh --format diagnostic
 python3 tools/lint/lint.py --root /path/to/fixed-snapshot --config /path/to/design.toml --design --check design.caller-maintains-owner-state --format json
 ```
 
-- 普通模式不变。设计模式只选择 `[design].rules` 与 `[design].manual` 启用项；`--check` 缩小输出范围，不强制启用。未指定 `--check` 时列出所有内置键，包括 `disabled`。`--lang zh` 将告警正文显示为简体中文，省略或使用 `--lang en` 时保持英文；机器状态和报告证据字段保持原样。
-- 语义项使用本机 `PATH` 上已安装且受信任的 clangd，实测后端 23.1.0。`cdb` 以 `--root` 为基准，默认 `build-vscode/compile_commands.json`；1.1 与 3.3 需要该文件。没有 CDB 而允许试探的静态项按文件后缀使用固定 C++17 或 C11，并加入 `-I <root>`，不能当成构建配置。CDB 应对应所查快照；每个文件只支持一种配置。工具不执行 CDB 命令，也不使用消费仓 `.clangd`、编译器插件、驱动查询或项目脚本。只接受语言版本、宏定义/撤销、包含目录和受控语法检查选项；调试、诊断、依赖文件和目标文件参数会被安全忽略，未知选项仍报告未覆盖。clangd 的临时配置在系统临时目录（尊重 `TMPDIR`）；不建后台索引。
-- 2.1、2.2 使用 clangd 解析的实际 include；目标与禁止关系来自配置，不从路径名猜测；2.2 不覆盖链接或全局符号依赖。3.4 的 `forbidden` 约束已归属生产目标的函数声明拼写，并不证明 ABI 可见性。T102/T401/T601/T501/T202 的原候选由 `Scan` 复用，词法事实不等于语义判决。
-- 2.4、5.1、5.2、5.3 加 `--baseline <rev>`，且 `--root` 必须为 Git 仓根；历史检查读取 `baseline..HEAD` 的 Git 对象，不读取 index。5.1 复用既有 `retired-symbol` 的新增行协议。要让 AST 和历史证据对应同一版本，用干净的固定提交快照，而不是在有本地修改的工作树混合两类结果。
-- `checks` 和 `counts.by_key` 明列零命中；`not_reported` 只表示该检查支持的形状无命中。`uncovered`、`manual_pending`、`disabled` 和 `coverage.missing_inputs/partial` 都不是干净。JSON 的 `coverage.tus` 列出实际解析的 TU，`index=none` 表示不证明跨 TU 语义。`candidate` 是线索，未运行行为重放；`violation` 只对显式声明的机器可判约束。退出 0 是生成报告且无选中项为 `uncovered`，即使报候选或违规；2 是工具/配置问题或启用项未覆盖。
-- 2.3 保留无法由 AST 解析的 T401 线索及其位置，标记 `CHAIN_UNRESOLVED`；没有 T401 线索时不生成 finding，即使词法范围本身未覆盖完整。1.3、4.3、6.3 的空证据包用 `checks[].reason` 说明为什么没有可交接的证据；实际覆盖不足才报 `CHAIN_PARTIAL` / `FLOW_PARTIAL`，不从空包推断契约缺失。2.3 收紧后的候选只在调用方、包装层与委托目标均可定位时出现；类型标记、所有权、同步与错误转换语义各自排除，不凭单个实现定罪。
-- R1（相似函数）与 R2（复杂度增量）是可选评审线索，不进推荐配置。它们需要 lizard 1.25.0 测量后端（`[design."design.<key>"].lizard_path` 或环境已安装的匹配版本）。配置路径只能指向当前 Python 环境内的 lizard 安装，消费仓不能借配置执行任意 Python 代码；缺失或路径不受信时报 `uncovered/NO_MEASUREMENT_BACKEND`，其余检查结果照常保留。R2 复用 tools/complexity 的测量与基线差量：`--baseline` 下只报新增/恶化，无基线时超阈函数明确标记为存量。R1/R2 的测量不依赖 clangd。
-
-**增添/停用示例。** 在受信任的工具副本中创建 `rules/_design/example.py`。消费仓不能通过配置指定 Python 插件路径：
-
-```python
-from design import Check
-
-
-def check(ctx, result):
-    for path, text in ctx.sources.items():
-        for n, line in enumerate(text.splitlines(), 1):
-            if line.rstrip().endswith('DESIGN-REVIEW?'):
-                result.gap('MARKER_UNRESOLVED', f'{path}:{n}: ambiguous review marker')
-            elif line.rstrip().endswith('DESIGN-REVIEW'):
-                result.add(path, n, 'DESIGN-REVIEW', 'explicit text marker',
-                           {'marker': 'DESIGN-REVIEW'})
-
-
-CHECKS = [Check('example-marker', 'explicit-review-marker', 'clue', check,
-                missing_codes=('MARKER_UNRESOLVED',))]
-```
-
-把 `"example-marker"` 加到 `[design].rules`，用 `--check example-marker` 运行。移除该键可停用；其他项仍按各自配置执行，入口无需修改。设计插件是受信任的产品代码；新增检查应声明使用的证据与不能检查的输入，并有正反例。
-
-`Check(..., missing_codes=...)` 只登记当前检查的特殊缺输入码，不是消费配置项；不用特殊码可省略该参数。`NO_AST`、`NO_INDEX`、`NO_BUILD_DB`、`NO_TARGET_GRAPH`、`NO_BOUNDARY_DECL`、`NO_CONTRACT`、`NO_BASELINE`、`NO_HISTORY`、`NO_BEHAVIOR_HARNESS` 是共用码，不必重复登记。`result.gap(...)` 或 `result.add(..., missing=...)` 使用未登记的特殊码时，工具报错退出 2，不生成报告。示例中 `DESIGN-REVIEW` 仍产生候选；`DESIGN-REVIEW?` 表示无法确定，报告 `uncovered/MARKER_UNRESOLVED`。
+- `--toolkit-root /path/to/trusted/toolkit` 只替换词法扫描与测量引擎（要求含 `tools/lint/core/{source_scan,design_measure}.py` 及支持 `config_load(path, preset=...)` 的 `tools/complexity`，R2 复用 toolkit 侧复杂度引擎并保留 pub 预设）；不从被扫描目录发现引擎。
+- 完整的检查键清单、配置结构、clangd/CDB 边界、报告状态、退出码与扩展插件示例统一见 [设计检查使用说明](docs/design-checks.md)。
 
 ## 一仓一份配置
 
@@ -146,6 +117,7 @@ CHECKS = [Check('example-marker', 'explicit-review-marker', 'clue', check,
 
 `review-gate` 只在 `git-push` 阶段运行：Pi 在候选快照中审查代码、给出严重等级；JEV 只给审查材料打分；本地门禁核对分数和[合并清单](rules/review-ticket/README.md#合并时看什么)。P0 必须修复，P1 按票据逐条处理，P2/P3 只记录。启用方式、评分条件与失败处理以[推送审查说明](../git-hooks/rules/review-gate/README.md)为准。
 
+### Jev 判定规则
 
 两类检查意图不同，不互相补位：静态规则（`auto`/`attested`）离线、确定、可复现，覆盖不到的报「未覆盖」；`jev` 规则先由代码找候选、抽事实，再请 [Jev](https://docs.typesafe.ai/primitives)（TypeSafe System One 决策模型）对候选给概率，结论有波动，需要联网。默认关闭，规则 ID 统一以 `jev-` 开头。
 
@@ -183,7 +155,14 @@ allowed_gitlinks = ["third-party/example-dep"]
 
 不启用时无需写 `[layout]`：schema 1 的旧配置和没列这两个 ID 的 schema 2 配置行为不变，默认 `allowed_roots`、`allowed_gitlinks` 都是空数组，只有启用对应规则才要求非空。
 
-每个目录的 `meta.toml` 必填字符串：`id`（等于目录名，配置和机器输出用）、`name`（报告里给人看的短名，全局唯一）、`description`（一句说明，写清命中条件）、`interface`、`kind`、`fix`、`docs`（仓库内规范路径）。三者职责不重叠：`id` 不改名、不翻译，`name` 不重复、不带判断词，`description` 不复述 `name`。ID 匹配 `[A-Za-z][A-Za-z0-9-]*`。可选：布尔 `default_enabled`（默认 false）、`[options]` 正整数默认阈值。缺项、多余键、非法值均拒绝。
+### 仅告警的启发式 Git 规则（`doc-link` / `co-change`）
+
+两条 `git-change` 规则默认关闭，仅支持 `warn`/`notice`，不进 `scan.rules`：
+
+- `doc-link`：检查本次改动的 Markdown 相对文件引用与 `#锚点`，规则、白名单与内联豁免见 [doc-link 说明](rules/doc-link/README.md)。
+- `co-change`：读取 `.config/co-change.json`（由下文 [gen_co_change.py](#历史共变导出co-change-配套) 导出），当改动涉及历史强共变文件而未同步改动关联文件时提示复核；默认阈值 `min_degree = 50`、`min_shared = 4`、`max_changed = 20`。
+
+每个目录的 `meta.toml` 必填字符串：`id`（等于目录名，配置和机器输出用）、`name`（报告里给人看的短名，全局唯一）、`description`（一句说明，写清命中条件）、`interface`、`kind`、`fix`、`docs`（仓库内规范路径）。三者职责不重叠：`id` 不改名、不翻译，`name` 不重复、不带判断词，`description` 不复述 `name`。ID 匹配 `[A-Za-z][A-Za-z0-9-]*`。可选键：`hook_interface`（目前支持 `"git-change"`）、布尔 `default_enabled`（默认 `false`）、`report_class`（默认 `"candidate"`，覆盖诊断写 `"coverage"`）以及 `[options]` 正整数默认阈值。推荐统一键顺序：`id → name → description → interface → hook_interface → kind → fix → docs → default_enabled → report_class → [options]`。缺项、多余键、非法值均拒绝。
 
 - `interface = "cpp"`：`main.py` 导出 `check(source, options)`，返回或 yield `(行号, 消息, 符号)`；行号从 1 开始，无符号用空字符串。两种入口调用同一函数。`source` 提供 `path/text/code/pairs/classes/line(offset)/top_classes()/variable_comments()/in_body(offset)/exists(path)`；`code` 已屏蔽字符串、注释和预处理行。不可变源码、词法信息与目录存在性由 core 提供，不要自行重读工作区文件。
 - `hook_interface = "git-change"`：仅用于具备 `cpp` 接口但还需在 hook 中保留按改动行/声明范围过滤的规则。快照调用 `check(source, options)`，hook 执行该规则脚本。目前 `header-implementation`、`coroutine-sugar`、`nested-type-alias`、`await-in-non-async`、`blocking-in-coroutine` 采用此接口。
@@ -217,12 +196,12 @@ Git 专用脚本通过返回 0；违规退出 1，并在 stdout 输出一个 JSO
 | T401 | 静态转发壳 | 无字段类的全部操作都是 static 单调用内联定义，至少 `forwarders = 2`；不判断 ABI 或适配价值 |
 | T501 | 历史版本命名 | 标识符含大写 V 加数字；不查字符串、注释、数字值，不自动改名 |
 | T601 | 测试接缝 | 生产范围标识符含 ForTest/TestAccess/for_test/test_inject；不追踪匿名测试全局状态 |
-| `nested-type-alias` | 深层模板类型 | 普通扫描默认启用；显式配置 `[scan].rules` 时仅运行列出的规则；在 Git hook 中采用 `hook_interface = "git-change"`，仅检查本次新增/修改行。筛查普通声明里显式写出的深层模板类型，不展开别名，不检查 `using`/`typedef` 的定义。见[类型别名：命名与评审](../../docs/cpp/naming-and-types.md#类型别名命名与评审)。支持 `bbt-lint: ignore[-next-line] nested-type-alias` 与 `NOLINT`。 |
-| `coroutine-sugar` | 协程语法糖 | 按标识符筛查协程低层调用（Scheduler、Coroutine、同步原语、async 内部接口）候选；默认关闭，严格仓库显式启用；在 Git hook 中采用 `hook_interface = "git-change"`，仅检查本次新增/修改行；例外写法见 [协程语法糖](../../docs/cpp/coroutine.md#3-用-lint-固化语法糖边界) |
-| `await-in-non-async` | 非 async 函数内 await | 筛查具名 C++ 函数体内出现 `bbt_co_await` 但声明未标记 `bbt_co_async`（含 `bbt_co_async T` 声明标记）的路径（豁免 lambda、`bbtco_ref`/`bbtco_defer`、`bbtco_main`、`main`）；默认关闭，在 Git hook 中仅检查本次新增/修改行；对应 [R-408](../../docs/review.md) |
-| `blocking-in-coroutine` | 协程路径阻塞线程原语 | 筛查 `std::this_thread::sleep_*`、`::sleep`、`usleep`、`nanosleep` 等会阻塞 worker 线程的调用；默认关闭，在 Git hook 中仅检查本次新增/修改行；对应 [R-409](../../docs/review.md) |
+| `nested-type-alias` | 深层模板类型 | 普通扫描默认启用；显式配置 `[scan].rules` 时仅运行列出的规则；筛查普通声明里显式写出的深层模板类型，不展开别名，不检查 `using`/`typedef` 的定义；见 [类型别名：命名与评审](../../docs/cpp/naming-and-types.md#类型别名命名与评审)；支持 `bbt-lint: ignore[-next-line] nested-type-alias` 与 `NOLINT` |
+| `coroutine-sugar` | 协程语法糖 | 按标识符筛查协程低层调用（Scheduler、Coroutine、同步原语、async 内部接口）候选；默认关闭；启用方式、语法缺口与豁免见 [coroutine-sugar 的启用与豁免](#coroutine-sugar-的启用与豁免) |
+| `await-in-non-async` | 非 async 函数内 await | 词法预筛：具名 C++ 函数体内出现 `bbt_co_await` 但声明未标记 `bbt_co_async`（支持新式 `bbt_co_async T` 与旧式 `bbt_co_async(T)`，豁免 lambda、`bbtco_ref`/`bbtco_defer`、`bbtco_main`、`main`）；默认关闭；跨函数/间接挂起判定由 `bbtools-coroutine` Clang 检查器（A01–A07）承担；对应 [R-408](../../docs/review.md) |
+| `blocking-in-coroutine` | 协程路径阻塞线程原语 | 筛查 `std::this_thread::sleep_*`、`::sleep`、`usleep`、`nanosleep` 等会阻塞 worker 线程的调用；默认关闭；对应 [R-409](../../docs/review.md) |
 | `nested-struct-in-class` | 复杂类内嵌结构体 | 候选规则：筛查 `class` 内嵌且含成员函数、继承、访问控制区段或字段数 `>= min_fields = 4` 的 `struct`/`class`，供人工核对是否应抽至模块 `detail/` 支撑头；默认关闭，推荐用于 `scan` 与 `review_prep.py`（写入 hook 时默认 `warn`）；对应 [R-208](../../docs/review.md) |
-| `func-naming` | 函数命名 | 人工复核候选：首词不在允许动词表、复杂词可换简单词、口语/占位词、词数超过 `max_words = 6` 四类；豁免构造/析构、运算符、main、全大写宏调用、override/final 与标准库兼容接口名（比较不分大小写，`Size`/`PushBack`/`owns_lock` 同款放行）；单词惯用名（`size`、`count`、`close`、`ready` 等只有一个词就能达意的访问器/状态词）与 `As`/`From`/`To` 开头的转换函数不报首词；默认关闭，加入 `[scan].rules` 或 hook 阶段 rules 启用；词表在 `rules/func-naming/main.py` 维护，语义正文见 `third-party/bbt-agent-toolkit/standards/general/naming.md`「函数命名」一节 |
+| `func-naming` | 函数命名 | 人工复核候选：首词不在允许动词表、复杂词可换简单词、口语/占位词、词数超过 `max_words = 6` 四类；豁免构造/析构、运算符、main、全大写宏调用、override/final 与标准库兼容接口名（比较不分大小写，`Size`/`PushBack`/`owns_lock` 同款放行）；单词惯用名（`size`、`count`、`close`、`ready` 等只有一个词就能达意的访问器/状态词）与 `As`/`From`/`To` 开头的转换函数不报首词；默认关闭，加入 `[scan].rules` 或 hook 阶段 rules 启用；词表在 `rules/func-naming/main.py` 维护，语义正文见 `third-party/bbt-agent-toolkit/standards/general/naming.md`「函数名先说行为」一节 |
 
 `func-naming` 的覆盖上限：词法提取不展开宏，含续行 `#define` 的文件跳过自由函数提取（漏报不报假），单行宏调用、复杂声明符与已发布公开 API 按人工复核处理；实参被完全屏蔽的对象初始化（如 `static Metrics g_metrics("name")`）与函数声明词法上不可区分，可能误报。误报用 `[[exclude]]` 按符号抑制；path/symbol 都是 fnmatch glob 且 `*` 可跨 `/`，三个常用写法：
 
@@ -249,6 +228,14 @@ symbol = "*"
 reason = "socket/close/usleep 等 libc 同名拦截函数是已发布符号，不可改名"
 ```
 
+### coroutine-sugar 的启用与豁免
+
+- **启用**：`coroutine-sugar` 默认关闭（`default_enabled = false`）。消费仓按需在 `.config/lint.toml` 中将其加入 `[scan].rules` 或 `[commit]`/`[push]` 的 `rules`（hook 中采用 `hook_interface = "git-change"`，仅检查新增/修改行）；协程核心实现或确实需要直调低层原语的目录可在 `[scope].exclude` 或 `[[exclude]]` 中按路径排除。
+- **已知语法糖缺口与行级豁免**：当前 `SyntaxMacro.hpp` 尚无对应形态的合法场景包括：需要指定目标 `Processer`（`RegistCoroutineTaskOn`）、显式栈大小（`RegistCoroutineTask`）、或读取底层 `YieldUntilFd*` 状态码。确认属实缺口时，在调用行上一行使用块注释豁免并写明理由：
+  - `/* bbt-lint: ignore-next-line coroutine-sugar -- 需要指定目标 Processer */`
+  - 或同行/上一行使用 `NOLINT(coroutine-sugar)` / `NOLINTNEXTLINE(coroutine-sugar)`。
+- **兼容说明**：规则模式中保留 `MakeAsyncOperation`、`AwaitHelper`、`AsyncReturn` 等旧内部符号，仅用于兼容仍固定旧版 `bbtools-coroutine` 的消费仓。
+
 ## 机械评审候选
 
 在独立的 `review-config.toml` 中显式启用所需检查。未配置时，这三条规则均不进入默认扫描或 hook。
@@ -269,7 +256,7 @@ python3 -B <pub>/tools/lint/lint.py \
 
 | 规则 | 可核对的触发事实与复核动作 |
 |---|---|
-| `async-implementation-style` | 在可辨认的 `bbt_co_async(T) Name(...)` 定义中发现显式 `bbt_co_bind(...)` 调用，定位到绑定标识符。普通 `if`、`if constexpr`、循环和 `switch` 分支会递归检查。核对是否需要惰性执行、保存操作后再消费、detached 提交、参数或 owner 保活。若代码只需要在当前协程中顺序执行，再考虑直接写 `bbt_co_await` 和 `bbt_co_return`。复杂宏、条件编译和无法确定边界的代码按覆盖缺口处理，不猜测。 |
+| `async-implementation-style` | 在可辨认的 `bbt_co_async T Name(...)`（亦兼容旧式 `bbt_co_async(T) Name(...)`）定义中发现显式 `bbt_co_bind(...)` 调用，定位到绑定标识符。普通 `if`、`if constexpr`、循环和 `switch` 分支会递归检查。核对是否需要惰性执行、保存任务后再经 `.Run()` / `bbt_co_fire` 消费、detached 提交、参数或 owner 保活。若代码只需要在当前协程中顺序执行，再考虑直接写 `bbt_co_await` 与原生 `return`。复杂宏、条件编译和无法确定边界的代码按覆盖缺口处理，不猜测。 |
 | `type-role` | 在具名 `struct` 定义上报告直接证据，例如 `private section`、`member function`、`constructor`、`destructor`、`virtual function` 和 `base class`。定位到 `struct` 关键字。结合类型实际职责判断是否需要封装状态、行为或生命周期。仅声明公开字段的记录和只有静态操作的类型不会触发，`class` 不参与此检查。 |
 | `header-implementation` | 定位到接口头中可辨认的定义体起始行。沿用模板体及普通函数的分支、循环、锁和分配等线索。`__T` 实现头、`constexpr` / `consteval` 函数和无非平凡线索的普通 getter 可保留。评估是否需要实现可见性或有意采用 header-only，合理的例外可按符号登记。 |
 
@@ -294,7 +281,7 @@ python3 -IB third-party/bbtools-pub/tools/lint/review_prep.py \
 
 ## CMake 目标依赖查询（扇入、扇出与环）
 
-改动公共 CMake 模块或调整构建边界前，可用纯标准库脚本只读查询目标的直接消费者（扇入）、直接依赖（扇出）和跨模块依赖环（SCC，含闭环见证），不触发构建也不修改仓库：
+本脚本为语言/项目无关的通用查询工具，当前暂留本仓，后续计划迁往 `bbt-agent-toolkit`。改动公共 CMake 模块或调整构建边界前，可用纯标准库脚本只读查询目标的直接消费者（扇入）、直接依赖（扇出）和跨模块依赖环（SCC，含闭环见证），不触发构建也不修改仓库：
 
 ```sh
 # 静态解析 CMakeLists.txt 与 *.cmake（不求值 if()/option() 和变量）
@@ -317,7 +304,7 @@ python3 -B <pub>/tools/lint/cmake_deps.py \
 
 ## 历史共变导出（`co-change` 配套）
 
-`co-change` 规则（固定 `warn/notice`，不阻断提交）消费仓库内的 `.config/co-change.json`（`schema_version = 1`）。可用 [gen_co_change.py](gen_co_change.py) 生成该导出：
+本脚本为通用 Git 共变导出工具，当前暂留本仓，后续计划迁往 `bbt-agent-toolkit`。`co-change` 规则（固定 `warn/notice`，不阻断提交）消费仓库内的 `.config/co-change.json`（`schema_version = 1`）。可用 [gen_co_change.py](gen_co_change.py) 生成该导出：
 
 ```sh
 python3 -B <pub>/tools/lint/gen_co_change.py \
@@ -333,10 +320,11 @@ python3 -B <pub>/tools/lint/gen_co_change.py \
 
 这是词法启发式，不展开宏、不做完整 C++ 语义解析、继承分析、预处理求值或编译数据库解析。未检测出的复杂声明仍可能漏计，`partial_files` 为空也不是 AST 完整性证明。初始化器、属性、函数指针、匿名类型、模板特化、复杂运算符、const 别名及注释归属尤其需要人工复核。函数体边界按花括号上下文推断；复杂宏可能无法识别。T101 的字段数包含私有字段，但触发必须有公开可变字段。T202 即使开启也只列人工候选。
 
-规则语义变更仍需独立审查；本地运行不等于 CI 或合入门禁通过。现有 hook 回归入口：
+规则语义变更须经独立审查；本地运行不等于 CI 或合入门禁通过。本仓单测入口（二者均已接入本仓 `.github/workflows/lint.yml` CI）：
 
 ```sh
-python3 -m unittest discover -s tools/git-hooks/tests -v
+python3 -B -m unittest discover -s tools/lint/tests -v
+python3 -B -m unittest discover -s tools/git-hooks/tests -v
 ```
 
-测试只使用自有临时仓与本地 bare remote，不访问真实远端。新增候选规则的系统性测试由独立 QA 补充；不把存量扫描或扩展示例当成完整规则回归。
+测试只使用自有临时仓与本地 bare remote，不访问真实远端；不把存量扫描或扩展示例当成完整规则回归。

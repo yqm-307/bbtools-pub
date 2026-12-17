@@ -2,7 +2,7 @@
 
 ## push 门禁与 review ticket
 
-push 检查的是即将发布的范围，不是当前 HEAD：已有远端 ref 取 `旧远端 commit..目标`（旧对象本地不可读则拒绝，不自动 fetch）；新分支取目标中不在该远程已有分支里的提交，找不到远程时按整个历史处理。多个 ref 任一不满足就终止 push；tag 解引用到 commit，指向非 commit 的 tag 拒绝；删除 ref 没有候选代码，打印 SKIP。
+push 检查的是即将发布的范围，不是当前 HEAD：已有远端 ref 取 `旧远端 commit..目标`（旧对象本地不可读则拒绝，不自动 fetch）；新分支取目标中不在该远程已有分支里的提交，找不到远程或推送地址无法核实时按整个历史处理。多个 ref 任一不满足就终止 push；tag 解引用到 commit，指向非 commit 的 tag 拒绝；删除 ref 没有候选代码，打印 SKIP。
 
 ### ticket
 
@@ -24,7 +24,7 @@ python3 -I <pub>/tools/lint/rules/review-ticket/new.py --base <BASE> [--commit <
 | `base` | `commit` 的严格祖先；审查范围是 `base..commit` 的完整改动，不是只审最后一次提交 |
 | `result` | `pass`、`fail` 或 `pending`；只有 `pass` 才继续校验，才允许 push |
 | `reviewer`、`summary` | 非空：谁审的、结论与覆盖范围 |
-| `checks[]` | 每项 `id`、`kind`、`status`（`pass` 才算通过）、`summary`、`evidence` |
+| `checks[]` | 每项必填 `id`、`kind`、`status`（`pass` 才算通过）；`summary` 与 `evidence` 在 `llm-review` 检查项中强制要求非空 |
 
 ### 合并时看什么
 
@@ -59,6 +59,6 @@ python3 -I <pub>/tools/lint/rules/review-ticket/new.py --base <BASE> [--commit <
 
 - 没有机械手段证明 review 真的做过：`llm-review` 只保证 ticket 格式合格、证据字段齐全，靠审查者自觉与各仓 AGENTS 约束。
 - amend、rebase 会改变代码 commit 的哈希，旧 ticket 随之找不到，需对新哈希重新审查并生成 ticket。
-- 新分支且找不到远程时，会要求整个历史里最新的代码 commit 有 ticket。
+- 新分支且找不到远程或推送地址无法核实时，会要求整个历史里最新的代码 commit 有 ticket。
 - Git 自身的 `--no-verify` 能绕过本地 hook；本工具不做服务端校验。
 
