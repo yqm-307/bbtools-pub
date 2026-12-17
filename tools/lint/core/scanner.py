@@ -108,7 +108,7 @@ def variable_comment(cm: Comment, lines: list[str]) -> bool:
 
 
 def comment_violations(path: str, text: str, added: set[int]) -> list[str]:
-    """按 documentation.md §7 只检查与本次新增行相交的注释。"""
+    """按 docs/cpp/comments.md §3 只检查与本次新增行相交的注释。"""
     lines = text.split('\n')
     comments, code_cols = scan(text)
     found = []

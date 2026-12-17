@@ -59,6 +59,85 @@ class MechanicalScanTest(LintCase):
             (4, 'ns::read'),
         ])
 
+    def test_async_new_annotation_syntax(self):
+        self.put('modern.cc',
+                 'bbt_co_async result<std::vector<int>> ns::Client::Get(int x) const noexcept\n'
+                 '{\n'
+                 '    if (x) {\n'
+                 '        auto task = bbt_co_bind(work, x);\n'
+                 '        return bbt_co_await std::move(task).Run();\n'
+                 '    }\n'
+                 '    return bbt_co_await Fetch(x);\n'
+                 '}\n'
+                 'bbt_co_async auto FetchTrailing(int x) -> result<int>\n'
+                 '{\n'
+                 '    bbt_co_fire bbt_co_bind(notify, x);\n'
+                 '    return bbt_co_await Fetch(x);\n'
+                 '}\n'
+                 'bbt_co_async std::function<void()> MakeCb()\n'
+                 '{\n'
+                 '    auto op = bbt_co_bind(work);\n'
+                 '    return {};\n'
+                 '}\n'
+                 'bbt_co_async std::integral_constant<bool, 1 < 2> GetCmp()\n'
+                 '{\n'
+                 '    auto op = bbt_co_bind(work);\n'
+                 '    return {};\n'
+                 '}\n'
+                 'bbt_co_async std::integral_constant<bool, 1 < 2> DeclaredCmp();\n'
+                 'int RegularAfterCmpDecl() { auto t = bbt_co_bind(task); return 0; }\n'
+                 'bbt_co_async int ns::A<T>::operator()() { auto op = bbt_co_bind(work); return 0; }\n'
+                 'bbt_co_async bool ns::A<T>::operator<(int x) { auto op = bbt_co_bind(work, x); return false; }\n'
+                 'bbt_co_async int ns::A<1 < 2>::operator()() { auto op = bbt_co_bind(work); return 0; }\n'
+                 'bbt_co_async int ns::A2<1 < 2>::operator()() { auto op = bbt_co_bind(work); return 0; }\n'
+                 'bbt_co_async int ns::A < 1 < 2 >::operator()() { auto op = bbt_co_bind(work); return 0; }\n'
+                 'bbt_co_async bool ns::A<2 * N < 3>::operator<(int) { auto op = bbt_co_bind(work); return {}; }\n'
+                 'bbt_co_async bool ns::A<2*N<3>::operator<(int) { auto op = bbt_co_bind(work); return {}; }\n'
+                 'bbt_co_async bool ns::A<2 * kVal<int> < 3>::operator<(int) { auto op = bbt_co_bind(work); return {}; }\n'
+                 'bbt_co_async bool ns::A<2 * kVal<int> * N < 3>::operator<(int) { auto op = bbt_co_bind(work); return {}; }\n'
+                 'bbt_co_async auto TrailingBrace() -> Box<int{}> {\n'
+                 '    auto op = bbt_co_bind(work);\n'
+                 '    return {};\n'
+                 '}\n'
+                 'bbt_co_async auto TrailingTernary() -> Box<int{} ? 1 : 2> {\n'
+                 '    auto op = bbt_co_bind(work);\n'
+                 '    return {};\n'
+                 '}\n'
+                 'bbt_co_async auto TrailingMultiBrace() -> Box<int{} + int{}> {\n'
+                 '    auto op = bbt_co_bind(work);\n'
+                 '    return {};\n'
+                 '}\n'
+                 'template<class T> struct FollowingTemplate {};\n'
+                 'bbt_co_async auto TrailingTernaryBrace() -> Box<int{} ? int{1} : 2> {\n'
+                 '    auto op = bbt_co_bind(work);\n'
+                 '    return {};\n'
+                 '}\n'
+                 'template<class T> struct FollowingTemplate2 {};\n'
+                 'bbt_co_async int DeclaredOnly();\n'
+                 'int RegularAfterDecl() { auto t = bbt_co_bind(task); return 0; }\n'
+                 'bbt_co_async int CleanDirect() { return bbt_co_await Fetch(1); }\n'
+                 'WRAP(bbt_co_async int Generated() { auto t = bbt_co_bind(task); return 0; })\n')
+        rows = self.findings(self.scan_json(), ASYNC)
+        self.assertEqual([(r['line'], r['symbol']) for r in rows], [
+            (4, 'ns::Client::Get'),
+            (11, 'FetchTrailing'),
+            (16, 'MakeCb'),
+            (21, 'GetCmp'),
+            (26, 'ns::A::operator()'),
+            (27, 'ns::A::operator<'),
+            (28, 'ns::A::operator()'),
+            (29, 'ns::A2::operator()'),
+            (30, 'ns::A::operator()'),
+            (31, 'ns::A::operator<'),
+            (32, 'ns::A::operator<'),
+            (33, 'ns::A::operator<'),
+            (34, 'ns::A::operator<'),
+            (36, 'TrailingBrace'),
+            (40, 'TrailingTernary'),
+            (44, 'TrailingMultiBrace'),
+            (49, 'TrailingTernaryBrace'),
+        ])
+
     def test_type_role_direct_evidence(self):
         self.put('a.cc', ROLE_BODY +
                  'struct Hidden { private: protected: };\n'
