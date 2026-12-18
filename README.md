@@ -23,6 +23,7 @@
    - 规范：`docs/collaboration.md`、`docs/review.md`、`docs/cpp/{README,comments,naming-and-types,class-and-headers,build-and-test,coroutine}.md`
    - 格式与文档：`.clang-format`、`tools/format/format-cpp.py`、`tools/check-docs/check-bbtools-docs.py`
    - 检查与钩子：`tools/lint/{lint.py,README.md,review_prep.py,rules/review-ticket/README.md}`、`tools/complexity/{complexity.py,README.md,config.example.toml}`、`tools/git-hooks/{README.md,stages/*/main.py,pinned_stage.py,tests}`
+   - 栈风险检查：`tools/stack-usage/{README.md,stack_audit.py,bbt_stack_usage.cmake}`
 
 ## 选择一条阅读路径
 
@@ -56,6 +57,7 @@
 - [改动影响简报](tools/change-impact/README.md)：调用 toolkit 引擎并附加 bbtools 家族预设；查 QA 入口参数与退出码。
 - [可组合 lint：快速接入](tools/lint/README.md#快速接入)：面向 bbtools C/C++ 仓的规则集合与统一配置（非 bbtools 项目可直接用 toolkit 的 `tools/lint/bbt_check.py`）；变更范围的审查候选预筛入口见 `tools/lint/review_prep.py`（含可选固定版 toolkit `clang-tidy` 差异检查）。
 - [复杂度打分器](tools/complexity/README.md#环境与最短使用路径)：结构扫描、语义证据评分、基线与 ignore；`--root` 指向目标仓，用于 Review 辅助，不作为门禁。首次运行先确认 Python 和 lizard 版本。
+- [栈风险检查](tools/stack-usage/README.md)：按家族阈值检查自动对象和动态栈分配，按构建配置普查 GCC 栈帧，并汇总既有入口预算与覆盖缺口。
 - [本地 Git hooks](tools/git-hooks/README.md)：保留 commit/push 入口、消费仓包装器用法及旧配置兼容；规则与配置机制统一见 [lint](tools/lint/README.md)。
 
 ## 接入门禁
