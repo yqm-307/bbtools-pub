@@ -17,3 +17,4 @@
 - `coroutine-sugar`、`await-in-non-async`、`blocking-in-coroutine`、`async-implementation-style` 的启用与豁免：[可组合 lint](../../tools/lint/README.md#coroutine-sugar-的启用与豁免)
 - 协程调用点排版：[C/C++ 格式化工具](../../tools/format/README.md#协程调用点排版)
 - 语义级挂起与生命周期检查：见 `bbtools-coroutine` `docs/guides/safety-check.md`（使用 pub 固定的 toolkit `tools/lint/bbt_check.py` 与协程库插件）
+- 栈上对象、真实函数帧和严格入口预算的分层复核：见 [R-411](../review.md#r-411-按执行栈归属复核大对象与动态栈分配) 和 [栈风险检查](../../tools/stack-usage/README.md)。

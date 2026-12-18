@@ -427,6 +427,7 @@ class ReviewGateTest(unittest.TestCase):
         expected_owners = {
             "R-106": "contract",
             "R-410": "lifecycle",
+            "R-411": "lifecycle",
             "R-606": "behavior",
         }
         for item in review_gate.REVIEW_LANES:
