@@ -117,7 +117,168 @@ def fake_lane_env(findings, verdict=None):
     return env
 
 
+class ReviewBackendTest(unittest.TestCase):
+    prompt = "审查候选快照\n"
+    review = {"schema_version": 1, "verdict": "pass", "findings": [],
+              "checked": ["diff"], "not_checked": [], "verification_gaps": []}
+    pi_key = "fake-pi-key-do-not-forward"
+
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.snapshot = root / "snapshot"
+        self.snapshot.mkdir()
+        (self.snapshot / "AGENTS.md").write_text("# Candidate configuration\n", encoding="utf-8")
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        for name in ("pi", "codex", "agy"):
+            executable = bin_dir / name
+            executable.touch(mode=0o700)
+        self.enterContext(patch.dict(os.environ, {
+            "HOME": str(root), "PATH": str(bin_dir),
+            "BBT_REVIEW_BASE_URL": "https://pi.invalid/v1", "BBT_REVIEW_API_KEY": self.pi_key,
+            "BBT_REVIEW_CODEX_MODEL": "codex-test-model", "BBT_REVIEW_AGY_MODEL": "agy-test-model",
+        }, clear=True))
+        self.spawn = self.enterContext(patch.object(review_gate.subprocess, "run"))
+
+    def invoke(self):
+        return review_gate.invoke_review_agent(
+            self.prompt, self.snapshot, 30, model="pi-lane-model", thinking="low", session_name="test-lane",
+        )
+
+    def result(self, command, stdout="", *, stderr="", code=0):
+        return subprocess.CompletedProcess(command, code, stdout, stderr)
+
+    def assert_native_call(self, command, kwargs, backend):
+        self.assertIn(Path(command[0]), (Path(backend), Path(os.environ["PATH"]) / backend))
+        cwd = Path(kwargs["cwd"]).resolve()
+        self.assertFalse(cwd.is_relative_to(self.snapshot.resolve()))
+        self.assertEqual(list(cwd.iterdir()), [])
+        child_env = kwargs.get("env")
+        self.assertIsNotNone(child_env)
+        self.assertNotIn("BBT_REVIEW_API_KEY", child_env)
+        self.assertNotIn(self.pi_key, child_env.values())
+        self.assertNotIn(self.pi_key, repr(command))
+        self.assertNotIn(self.pi_key, kwargs.get("input") or "")
+
+    def assert_review_command(self, command, backend):
+        self.assertNotIn(self.prompt.strip(), " ".join(command))
+        self.assertIn(os.environ[f"BBT_REVIEW_{backend.upper()}_MODEL"], command)
+        self.assertNotIn("pi-lane-model", command)
+
+    def test_pi_is_default_and_can_be_selected_explicitly(self):
+        self.spawn.side_effect = lambda command, **_: self.result(command, json.dumps(self.review))
+        for selection in (None, "pi"):
+            with self.subTest(selection=selection):
+                if selection is not None:
+                    os.environ["BBT_REVIEW_BACKEND"] = selection
+                self.spawn.reset_mock()
+                self.assertEqual(self.invoke(), self.review)
+                self.spawn.assert_called_once()
+                call = self.spawn.call_args
+                self.assertEqual(Path(call.args[0][0]).name, "pi")
+                self.assertEqual(call.kwargs["env"]["BBT_REVIEW_API_KEY"], self.pi_key)
+
+    def test_unknown_backend_is_rejected_before_spawning(self):
+        os.environ["BBT_REVIEW_BACKEND"] = "unknown"
+        self.spawn.side_effect = lambda command, **_: self.result(command, json.dumps(self.review))
+        with self.assertRaises(review_gate.GateError):
+            self.invoke()
+        self.spawn.assert_not_called()
+
+    def test_codex_uses_chatgpt_login_and_final_message_file(self):
+        os.environ["BBT_REVIEW_BACKEND"] = "codex"
+        for case in ("success", "api-key-login", "exec-failed", "malformed-message"):
+            with self.subTest(case=case):
+                def fake_run(command, **kwargs):
+                    self.assert_native_call(command, kwargs, "codex")
+                    if self.spawn.call_count == 1:
+                        self.assertEqual(command[1:], ["login", "status"])
+                        status = "Logged in using an API key" if case == "api-key-login" else "Logged in using ChatGPT"
+                        return self.result(command, stderr=status)
+                    self.assertEqual(command[1], "exec")
+                    self.assert_review_command(command, "codex")
+                    self.assertIn(self.prompt.strip(), kwargs["input"])
+                    self.assertEqual(command[command.index("--sandbox") + 1], "read-only")
+                    output = Path(kwargs["cwd"]) / command[command.index("--output-last-message") + 1]
+                    output.write_text("{bad json}" if case == "malformed-message" else json.dumps(self.review),
+                                      encoding="utf-8")
+                    return self.result(command, '{"decoy": true}', code=int(case == "exec-failed"))
+
+                self.spawn.reset_mock(side_effect=True)
+                self.spawn.side_effect = fake_run
+                if case == "success":
+                    self.assertEqual(self.invoke(), self.review)
+                else:
+                    with self.assertRaises(review_gate.GateError):
+                        self.invoke()
+                self.assertEqual(self.spawn.call_count, 1 if case == "api-key-login" else 2)
+
+    def test_agy_consumes_only_the_final_stream_result(self):
+        os.environ["BBT_REVIEW_BACKEND"] = "agy"
+        for case, status, response, code in (
+            ("success", "SUCCESS", json.dumps(self.review), 0),
+            ("cli-failed", "SUCCESS", json.dumps(self.review), 1),
+            ("status-failed", "ERROR", json.dumps(self.review), 0),
+            ("non-string-response", "SUCCESS", self.review, 0),
+            ("malformed-response", "SUCCESS", "{bad json}", 0),
+        ):
+            with self.subTest(case=case):
+                def fake_run(command, **kwargs):
+                    self.assert_native_call(command, kwargs, "agy")
+                    self.assert_review_command(command, "agy")
+                    self.assertIn("--sandbox", command)
+                    settings = json.loads(command[command.index("--settings") + 1])
+                    self.assertEqual(settings["toolPermission"], "strict")
+                    self.assertLessEqual({"command(*)", "write_file(*)", "read_file(*)", "mcp(*)",
+                                          "read_url(*)", "execute_url(*)", "download_url(*)"},
+                                         set(settings["permissions"]["deny"]))
+                    for flag, value in (("--input-format", "stream-json"),
+                                        ("--output-format", "stream-json"), ("--print", "")):
+                        self.assertEqual(command[command.index(flag) + 1], value)
+                    stdin = kwargs["input"]
+                    self.assertTrue(stdin.endswith("\n"))
+                    self.assertEqual(len(stdin.splitlines()), 1)
+                    event = json.loads(stdin)
+                    self.assertEqual(event["event"], "user")
+                    self.assertIn(self.prompt.strip(), event["message"]["content"])
+                    events = (
+                        {"event": "init"},
+                        {"event": "step_update", "result": {"status": "SUCCESS", "response": '{"decoy": true}'}},
+                        {"event": "result", "result": {"status": status, "response": response}},
+                    )
+                    return self.result(command, "".join(json.dumps(item) + "\n" for item in events), code=code)
+
+                self.spawn.reset_mock(side_effect=True)
+                self.spawn.side_effect = fake_run
+                if case == "success":
+                    self.assertEqual(self.invoke(), self.review)
+                else:
+                    with self.assertRaises(review_gate.GateError):
+                        self.invoke()
+                self.spawn.assert_called_once()
+
+    def test_native_mechanical_lane_sends_large_document_diff_in_full(self):
+        os.environ["BBT_REVIEW_BACKEND"] = "agy"
+        diff = "--- a/guide.md\n+++ b/guide.md\n@@ -1 +1 @@\n-old\n+" + "x" * 20_001 + "末尾"
+
+        def fake_run(command, **kwargs):
+            self.assert_native_call(command, kwargs, "agy")
+            prompt = json.loads(kwargs["input"])["message"]["content"]
+            self.assertEqual(prompt_diff(prompt), diff)
+            self.assertNotIn("末尾", " ".join(command))
+            event = {"event": "result", "result": {"status": "SUCCESS", "response": json.dumps(self.review)}}
+            return self.result(command, json.dumps(event) + "\n")
+
+        self.spawn.side_effect = fake_run
+        reviews = review_gate.run_lane_reviews(self.snapshot, "base", "head", ["guide.md"], diff, {}, 30)
+        self.assertEqual([(lane["id"], result) for lane, result in reviews], [("mechanical", self.review)])
+        self.spawn.assert_called_once()
+
+
 class ReviewGateTest(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, {"BBT_REVIEW_BACKEND": "pi"}))
+
     def write_executable(self, path, payload):
         path.write_text(
             "#!/usr/bin/env python3\n"
